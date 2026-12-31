@@ -554,8 +554,9 @@ pub struct CommandInput {
     pub history: Vec<String>,
     pub hist_idx: Option<usize>,
     pub popup: Vec<(String, &'static str, String)>,
-    /// The line the ghost text was last worked out for, and that text.
-    ghost: std::cell::RefCell<Option<(String, Option<String>)>>,
+    /// The line the ghost text was last worked out for, and that text or the
+    /// search for it which is still running.
+    ghost: std::cell::RefCell<Option<(String, Result<Option<String>, lookup::Pending<Option<String>>>)>>,
     /// The line before the caret which the menu's entries are for.
     popup_line: String,
     /// A lookup still running, and what to do with the menu once it is done.
@@ -1111,13 +1112,23 @@ impl CommandInput {
         // This runs for every frame, so search only when the line has changed.
         let mut cache = self.ghost.borrow_mut();
         if cache.as_ref().is_none_or(|(line, _)| *line != self.text) {
-            let cwd = self.cwd.as_deref();
-            let here = cwd.map(history::here).unwrap_or_default();
-            let known = |name: &str| known_command(name, &self.shell);
-            let past = history_suggestion(&self.history, &here, &self.text, cwd, &known);
+            // It checks files and folders, which may be slow to reach.
+            let (cwd, shell, typed) = (self.cwd.clone(), self.shell.clone(), self.text.clone());
+            let history = self.history.clone();
+            let past = lookup::away(move || {
+                let cwd = cwd.as_deref();
+                let here = cwd.map(history::here).unwrap_or_default();
+                let known = |name: &str| known_command(name, &shell);
+                history_suggestion(&history, &here, &typed, cwd, &known)
+            });
             *cache = Some((self.text.clone(), past));
         }
-        if let Some((_, Some(past))) = cache.as_ref() {
+        if let Some((_, past)) = cache.as_mut() {
+            if let Some(found) = past.as_ref().err().and_then(|pending| pending.poll()) {
+                *past = Ok(found);
+            }
+        }
+        if let Some((_, Ok(Some(past)))) = cache.as_ref() {
             return Some(past.clone());
         }
         // Else the menu's own entries, best first.
@@ -1621,10 +1632,12 @@ pub fn input_layout(
     let margin = shape.get(shape::Field::Margin).saturating_sub(8).div_ceil(18) as usize;
     InputLayout {
         // Warp: the text, and one row for the card's edges.
-        // Others: margin, context chips, field padding, text, field padding.
-        rows: if warp { above + lines + 1 } else { 4 + lines } + 2 * padding + margin,
+        // Others: margin, context lines, field padding, text, field padding.
+        rows: if warp { above + lines + 1 } else { 3 + above.max(1) + lines }
+            + 2 * padding
+            + margin,
         chip_row: if warp { 0 } else { 1 + padding },
-        input_row: if warp { above } else { 3 + padding },
+        input_row: if warp { above } else { 2 + above.max(1) + padding },
         // The entries and the line above them.
         popup_rows: if popup_visible > 0 { popup_visible + 1 } else { 0 },
     }
@@ -2831,6 +2844,8 @@ pub struct Display {
     pub last_exit_code: Option<i32>,
     pub command_blocks: Vec<CommandBlock>,
     branch_cache: Option<(String, Option<String>)>,
+    /// The kind of project in a folder, for the input styles which name it.
+    runtime_cache: Option<(String, Option<String>)>,
     pub command_footer_lines: usize,
     /// A command is running where the input was.
     pub input_hidden: bool,
@@ -2846,6 +2861,10 @@ pub struct Display {
     /// Columns at each side and lines below the input as last drawn.
     input_inset: (usize, usize),
     last_alt_screen: bool,
+    /// The shell's own prompt as laid out for a width.
+    prompt_cache: std::cell::RefCell<Option<(String, usize, std::rc::Rc<shell_prompt::Prompt>)>>,
+    /// The pointer is on the button which hides or shows the tabs.
+    hovered_corner: bool,
     last_vi_mode: bool,
     pub window: Window,
 
@@ -3188,6 +3207,7 @@ impl Display {
             shell_menu: None,
             command_blocks: Vec::new(),
             branch_cache: None,
+            runtime_cache: None,
             command_footer_lines: input_layout(PromptStyle::preferred(), 0, 1, 1).rows,
             input_hidden: false,
             running_since: None,
@@ -3198,6 +3218,8 @@ impl Display {
                 != Some("bottom"),
             input_inset: (0, 0),
             last_alt_screen: false,
+            hovered_corner: false,
+            prompt_cache: Default::default(),
             last_vi_mode: false,
         };
         // Output stacks upwards from the command input.
@@ -3419,12 +3441,27 @@ impl Display {
         let size = &self.size_info;
         // A tall prompt may not fill a small window.
         let most = (size.height() / size.cell_height() / 4.) as usize;
-        match self.shell_ps.as_deref() {
-            Some(raw) => shell_prompt::layout(raw, size.columns())
-                .above
-                .len()
+        let warp = self.command_input.prompt_style == PromptStyle::Warp;
+        match self.own_prompt(size.columns()) {
+            // Elsewhere the last line is not in front of the command.
+            Some(own) => (own.above.len() + usize::from(!warp))
                 .min(most.clamp(1, MAX_PROMPT_LINES)),
             None => 1,
+        }
+    }
+
+    /// The shell's own prompt laid out for `columns`; read again only when it
+    /// or the width changes.
+    fn own_prompt(&self, columns: usize) -> Option<std::rc::Rc<shell_prompt::Prompt>> {
+        let raw = self.shell_ps.as_deref()?;
+        let mut cache = self.prompt_cache.borrow_mut();
+        match &*cache {
+            Some((of, wide, prompt)) if of == raw && *wide == columns => Some(prompt.clone()),
+            _ => {
+                let prompt = std::rc::Rc::new(shell_prompt::layout(raw, columns));
+                *cache = Some((raw.to_owned(), columns, prompt.clone()));
+                Some(prompt)
+            },
         }
     }
 
@@ -3514,9 +3551,18 @@ impl Display {
             .close
             .iter()
             .position(|area| area.contains(x as f32, y as f32));
-        let changed = over != self.hovered_close;
+        let corner = self.tab_geometry().toggle.contains(x as f32, y as f32);
+        let changed = over != self.hovered_close
+            || (corner != self.hovered_corner && self.corner_leaves());
         self.hovered_close = over;
+        self.hovered_corner = corner;
         changed
+    }
+
+    /// Whether the button which brings hidden tabs back stays out of sight, as
+    /// a full-screen program has the whole window. The pointer brings it back.
+    fn corner_leaves(&self) -> bool {
+        self.tab_layout == tabs::TabLayout::Hidden && self.last_alt_screen
     }
 
     /// The part of the window the settings page covers.
@@ -5113,7 +5159,7 @@ impl Display {
             (geometry.switch_side, icons::Icon::Sidebar),
             (geometry.settings, icons::Icon::Gear),
             (
-                Some(geometry.toggle),
+                Some(geometry.toggle).filter(|_| self.hovered_corner || !self.corner_leaves()),
                 if geometry.bar.is_some() { icons::Icon::Hide } else { icons::Icon::Show },
             ),
         ];
@@ -5394,6 +5440,12 @@ impl Display {
         self.branch_cache = None;
         self.anim.start(anim::Motion::Block);
         self.anim.start(anim::Motion::Rise);
+    }
+
+    /// Look at the branch again, as another program may have switched it.
+    pub fn forget_branch(&mut self) {
+        self.branch_cache = None;
+        self.runtime_cache = None;
     }
 
     pub fn git_branch(&mut self) -> Option<String> {
@@ -6001,7 +6053,18 @@ impl Display {
                         .unwrap_or_else(|| "~".to_string());
                     let user_label = std::env::var("USER").unwrap_or_else(|_| "user".to_string());
                     let branch = self.git_branch();
-                    let runtime = self.shell_cwd.as_deref().and_then(runtime_segment);
+                    let style_now = self.command_input.prompt_style;
+                    // Only this style names it, and a folder rarely changes its kind.
+                    let runtime = match (style_now, self.shell_cwd.clone()) {
+                        (PromptStyle::Lean, Some(cwd)) => {
+                            if self.runtime_cache.as_ref().is_none_or(|(dir, _)| *dir != cwd) {
+                                let runtime = runtime_segment(&cwd);
+                                self.runtime_cache = Some((cwd, runtime));
+                            }
+                            self.runtime_cache.as_ref().and_then(|(_, runtime)| runtime.clone())
+                        },
+                        _ => None,
+                    };
                     let status = if running {
                         let elapsed = self.command_blocks.iter().rev().find(|b| b.running)
                             .map(|b| b.started.elapsed().as_secs()).unwrap_or(0);
@@ -6096,18 +6159,9 @@ impl Display {
                     } else {
                         let mut chips: Vec<(String, crate::display::color::Rgb)> = Vec::new();
                         // A prompt drawn by the shell already shows where we are.
-                        if let Some(raw) = self.shell_ps.as_deref() {
-                            let prompt = shell_prompt::layout(raw, cols);
-                            let text: String = prompt
-                                .above
-                                .iter()
-                                .chain([&prompt.inline])
-                                .map(|line| {
-                                    let text = line.iter().map(|span| span.text.as_str());
-                                    text.collect::<String>() + "  "
-                                })
-                                .collect();
-                            chips.push((format!("  {}  ", text.trim()), fg));
+                        let own = self.own_prompt(cols).filter(|_| !self.shell_prompt);
+                        if own.is_some() {
+                            // Its lines are drawn below, each on its own row.
                         } else if !self.shell_prompt || running {
                             match style {
                                 // Drawn by `draw_warp_input`.
@@ -6143,7 +6197,7 @@ impl Display {
                                 },
                             }
                         }
-                        if let Some((label, color)) = status {
+                        if let Some((label, color)) = status.filter(|_| own.is_none()) {
                             chips.push((format!("  {label}  "), color));
                         }
 
@@ -6200,7 +6254,8 @@ impl Display {
                         let field_y = row_y(bar_line + layout.input_row) - 0.5 * cell_h;
                         // The extra padding surrounds the field, not its text.
                         let padding = layout.chip_row - 1;
-                        let field_h = (layout.rows - 3 - 2 * padding) as f32 * cell_h;
+                        let context = layout.input_row - layout.chip_row - 1;
+                        let field_h = (layout.rows - 2 - context - 2 * padding) as f32 * cell_h;
                         let field_x = card_x + 8. * scale;
                         let field_w = card_w_px - 16. * scale;
                         card_rects.push(RenderRect::rounded(
@@ -6223,7 +6278,21 @@ impl Display {
                         ));
                         let text_col = INPUT_TEXT_COL;
                         self.command_input.text_col = text_col;
+                        let mut labels = Vec::new();
+                        if let Some(own) = &own {
+                            let lines: Vec<_> = own.above.iter().chain([&own.inline]).collect();
+                            // The lines nearest to the command, when not all have room.
+                            let skip = lines.len().saturating_sub(context);
+                            for (row, line) in lines.into_iter().skip(skip).enumerate() {
+                                let y = row_y(bar_line + layout.chip_row + row);
+                                self.prompt_line(&mut card_rects, &mut labels, line, y, panel);
+                            }
+                        }
                         self.renderer.draw_rects(&size_info, &metrics, card_rects);
+                        for (text, x, y, color) in &labels {
+                            self.draw_text_at(text, *x, *y, *color);
+                        }
+                        self.renderer.resize(&self.size_info);
 
                         let mut offset = layout.popup_rows;
 
@@ -6685,6 +6754,48 @@ impl Display {
 
     /// Flat, full-width input with a coloured prompt and a floating
     /// suggestion menu. Returns the cursor position.
+    /// One line of the shell's own prompt, in its colours.
+    fn prompt_line(
+        &self,
+        rects: &mut Vec<RenderRect>,
+        labels: &mut Vec<(String, f32, f32, crate::display::color::Rgb)>,
+        spans: &[shell_prompt::Span],
+        y: f32,
+        panel: crate::display::color::Rgb,
+    ) {
+        let size = self.size_info;
+        let (cols, cell_w) = (size.columns(), size.cell_width());
+        let paint = |paint| match paint {
+            shell_prompt::Paint::Index(index) => self.colors[usize::from(index)],
+            shell_prompt::Paint::Rgb(rgb) => rgb,
+        };
+        let mut col = 0;
+        for span in spans {
+            let mut used = col;
+            let text: String = span
+                .text
+                .chars()
+                .take_while(|c| {
+                    used += unicode_width::UnicodeWidthChar::width(*c).unwrap_or(0);
+                    used <= cols
+                })
+                .collect();
+            let wide = used.min(cols) - col;
+            let x = size.padding_x() + col as f32 * cell_w;
+            let mut color = span.style.fg.map_or(self.colors[NamedColor::Foreground], paint);
+            let mut back = span.style.bg.map(paint);
+            if span.style.reverse {
+                (color, back) = (back.unwrap_or(panel), Some(color));
+            }
+            if let Some(back) = back {
+                let width = wide as f32 * cell_w;
+                rects.push(RenderRect::rounded(x, y, width, size.cell_height(), back, 1., 0.));
+            }
+            labels.push((text, x, y, color));
+            col += wide;
+        }
+    }
+
     fn draw_warp_input(
         &mut self,
         base_line: usize,
@@ -6771,7 +6882,7 @@ impl Display {
         let mut labels = Vec::new();
         // The user's own prompt takes the place of ours.
         let own = match (prompt, self.shell_ps.as_deref()) {
-            (Some(_), Some(raw)) => Some(shell_prompt::layout(raw, cols)),
+            (Some(_), Some(_)) => self.own_prompt(cols),
             _ => None,
         };
         let text_col = own.as_ref().map_or(0, |own| shell_prompt::width(&own.inline));
@@ -6787,36 +6898,7 @@ impl Display {
             pieces.push((own.inline.as_slice(), y));
         }
         for (spans, y) in pieces {
-            let cell_w = size.cell_width();
-            let mut col = 0;
-            for span in spans {
-                let mut used = col;
-                let text: String = span
-                    .text
-                    .chars()
-                    .take_while(|c| {
-                        used += unicode_width::UnicodeWidthChar::width(*c).unwrap_or(0);
-                        used <= cols
-                    })
-                    .collect();
-                let wide = used.min(cols) - col;
-                let x = size.padding_x() + col as f32 * cell_w;
-                let paint = |paint| match paint {
-                    shell_prompt::Paint::Index(index) => colors[usize::from(index)],
-                    shell_prompt::Paint::Rgb(rgb) => rgb,
-                };
-                let mut color = span.style.fg.map_or(fg, paint);
-                let mut back = span.style.bg.map(paint);
-                if span.style.reverse {
-                    (color, back) = (back.unwrap_or(panel), Some(color));
-                }
-                if let Some(back) = back {
-                    let width = wide as f32 * cell_w;
-                    rects.push(RenderRect::rounded(x, y, width, cell_h, back, 1., 0.));
-                }
-                labels.push((text, x, y, color));
-                col += wide;
-            }
+            self.prompt_line(&mut rects, &mut labels, spans, y, panel);
         }
         if let Some((cwd, branch)) = prompt.filter(|_| own.is_none()) {
             let cell_w = size.cell_width();
@@ -6840,7 +6922,12 @@ impl Display {
         // At the right: the branch and how the last command went.
         if !running {
             let y = row_y(base_line + layout.popup_rows + layout.input_row);
-            let right = size.width() - size.padding_right();
+            let mut right = size.width() - size.padding_right();
+            // The bar of a long command keeps the edge to itself.
+            if self.command_input.line_count() > self.input_lines(&size) {
+                let edge = size.width() - inset_px - margin;
+                right = right.min(edge - 14. * scale - 0.8 * size.cell_width());
+            }
             let shown = own.as_ref().map(|own| shell_prompt::visible(own, cols));
             let place = prompt.zip(shown.as_deref()).map(|((_, branch), shown)| (branch, shown));
             self.input_chips(&mut rects, &mut labels, place, text_col, (right, y), panel);

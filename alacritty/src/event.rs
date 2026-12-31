@@ -2321,6 +2321,9 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
                         // Reset the urgency hint when gaining focus.
                         if is_focused {
                             self.ctx.window().set_urgent(false);
+                            // Another program may have switched the branch.
+                            self.ctx.display.forget_branch();
+                            *self.ctx.dirty = true;
                             // Not every system says when its mode changes.
                             crate::display::system::ask(self.ctx.event_proxy);
                         }

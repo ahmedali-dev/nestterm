@@ -50,18 +50,24 @@ __nestterm_precmd() {
 __nestterm_status() { return $1; }
 # Give the prompt back before the other hooks, in case they add to it.
 __nestterm_restore() { [[ -z $PROMPT && -n $__nestterm_ps ]] && PROMPT=$__nestterm_ps; }
+# Send the prompt to the input, as it looks after exit status $1.
+__nestterm_send() {
+    local p
+    __nestterm_sent=$COLUMNS
+    __nestterm_status $1
+    p="$(print -rnP -- "$__nestterm_ps" 2>/dev/null)"
+    p=${p//$'\a'/}
+    p=${p//$'\r'/}
+    p=${p//$'\e'/$'\x1f'}
+    p=${p//$'\n'/$'\x1e'}
+    printf '\033]133;P;%s;nestterm=%s\007' "${p[1,1800]}" "$NESTTERM_TOKEN"
+}
 # Send the finished prompt to the input, and keep it off the output.
 __nestterm_blank() {
-    local s=$? p
+    __nestterm_last=$?
     if [[ -n $__nestterm_capture ]]; then
         [[ -n $PROMPT ]] && __nestterm_ps=$PROMPT
-        __nestterm_status $s
-        p="$(print -rnP -- "$__nestterm_ps" 2>/dev/null)"
-        p=${p//$'\a'/}
-        p=${p//$'\r'/}
-        p=${p//$'\e'/$'\x1f'}
-        p=${p//$'\n'/$'\x1e'}
-        printf '\033]133;P;%s;nestterm=%s\007' "${p[1,1800]}" "$NESTTERM_TOKEN"
+        __nestterm_send $__nestterm_last
     fi
     PROMPT=''
     RPROMPT=''
@@ -72,6 +78,16 @@ add-zsh-hook precmd __nestterm_precmd
 add-zsh-hook precmd __nestterm_blank
 add-zsh-hook preexec __nestterm_preexec
 precmd_functions=(__nestterm_restore $precmd_functions)
+
+# A prompt drawn for the old width is made again, but only while it is waiting.
+(( $+functions[TRAPWINCH] )) && functions[__nestterm_user_winch]=$functions[TRAPWINCH]
+TRAPWINCH() {
+    (( $+functions[__nestterm_user_winch] )) && __nestterm_user_winch "$@"
+    if [[ -n $__nestterm_capture && $COLUMNS != $__nestterm_sent ]] && zle 2>/dev/null; then
+        __nestterm_send $__nestterm_last
+    fi
+    return 0
+}
 
 # A `fish` typed here gets command blocks and the NestTerm input too.
 if (( ! $+functions[fish] && ! $+aliases[fish] )); then

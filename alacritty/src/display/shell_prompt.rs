@@ -89,10 +89,42 @@ pub fn layout(raw: &str, columns: usize) -> Prompt {
     if width(&inline) > columns / 2 {
         lines.push(std::mem::take(&mut inline));
     }
+    for line in &mut lines {
+        squeeze(line, columns);
+    }
     if inline.last().is_some_and(|span| !span.text.ends_with(' ')) {
         inline.push(Span { text: " ".into(), style: Style::default() });
     }
     Prompt { above: lines, inline }
+}
+
+/// Shorten the filler between the left and the right part of a line which was
+/// made for a wider window. A line without enough of it stays as it is.
+fn squeeze(line: &mut [Span], columns: usize) {
+    let excess = width(line).saturating_sub(columns);
+    if excess == 0 {
+        return;
+    }
+    // The longest run of one repeated character: its span, start and length.
+    let mut best = (0, 0, 0);
+    for (at, span) in line.iter().enumerate() {
+        let (mut last, mut start) = (None, 0);
+        for (i, c) in span.text.chars().enumerate() {
+            if last != Some(c) {
+                (last, start) = (Some(c), i);
+            }
+            let filler = c.width() == Some(1) && !c.is_alphanumeric();
+            if filler && i + 1 - start > best.2 {
+                best = (at, start, i + 1 - start);
+            }
+        }
+    }
+    let (at, start, run) = best;
+    // One is left, so that the two parts do not touch.
+    if run > excess {
+        let text = &mut line[at].text;
+        *text = text.chars().take(start).chain(text.chars().skip(start + excess)).collect();
+    }
 }
 
 /// Split into lines of equally styled text, dropping other escape sequences.
@@ -220,6 +252,15 @@ mod tests {
         assert_eq!(text(&prompt.above[0]), "dir on main");
         assert_eq!(text(&prompt.inline), "❯ ");
         assert_eq!(prompt.inline[0].style.fg, Some(Paint::Rgb(Rgb::new(1, 2, 3))));
+    }
+
+    #[test]
+    fn a_line_made_for_a_wider_window_loses_filler() {
+        let raw = "\x1f[32m╭─ zsh\x1f[0m          \x1f[33m02:39 ─╮\x1e❯ ";
+        assert_eq!(text(&layout(raw, 40).above[0]), "╭─ zsh          02:39 ─╮");
+        assert_eq!(text(&layout(raw, 18).above[0]), "╭─ zsh    02:39 ─╮");
+        // Too narrow for both parts: cut at the edge when drawn, as before.
+        assert_eq!(text(&layout(raw, 10).above[0]), "╭─ zsh          02:39 ─╮");
     }
 
     #[test]

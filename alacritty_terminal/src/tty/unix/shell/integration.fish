@@ -54,14 +54,25 @@ function __nestterm_prompt --on-event fish_prompt
     __nestterm_info
     printf '\e]133;A;nestterm=%s\a' $NESTTERM_TOKEN
     printf '\e]7;file://%s%s?nestterm=%s&sh=%s\a' (hostname) (pwd) $NESTTERM_TOKEN $fish_pid
+    set -g __nestterm_last $s
+    set -g __nestterm_waiting 1
+    __nestterm_send
+end
+# Send the prompt to the input, as it looks after the last exit status.
+function __nestterm_send
     if test -n "$__nestterm_capture"; and functions -q __nestterm_user_prompt
-        __nestterm_status $s
+        __nestterm_status $__nestterm_last
         set -l p (__nestterm_user_prompt | string collect)
         set p (string replace -a \a '' -- $p | string replace -a \r '' | string replace -a \e \x1f | string join \x1e)
         printf '\e]133;P;%s;nestterm=%s\a' (string sub -l 1800 -- "$p") $NESTTERM_TOKEN
     end
 end
+# A prompt drawn for the old width is made again, but only while it is waiting.
+function __nestterm_resized --on-variable COLUMNS
+    test "$__nestterm_waiting" = 1; and __nestterm_send
+end
 function __nestterm_preexec --on-event fish_preexec
+    set -g __nestterm_waiting 0
     printf '\e]133;C;nestterm=%s\a' $NESTTERM_TOKEN
 end
 function __nestterm_postexec --on-event fish_postexec

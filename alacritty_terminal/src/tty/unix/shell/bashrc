@@ -57,20 +57,47 @@ __nestterm_prompt() {
     printf '\033]7;file://%s%s?nestterm=%s&sh=%s\007' "$HOSTNAME" "$PWD" "$NESTTERM_TOKEN" "$$"
     return $s
 }
+# Send the prompt to the input, as it looks after exit status $1.
+__nestterm_send() {
+    local p=''
+    __nestterm_sent=$COLUMNS
+    ( exit "$1" )
+    eval 'p=${__nestterm_ps@P}'
+    p=${p//$'\001'/}
+    p=${p//$'\002'/}
+    p=${p//$'\a'/}
+    p=${p//$'\r'/}
+    p=${p//$'\e'/$'\x1f'}
+    p=${p//$'\n'/$'\x1e'}
+    printf '\033]133;P;%s;nestterm=%s\007' "${p:0:1800}" "$NESTTERM_TOKEN"
+}
+# A prompt drawn for the old width is made again, but only while it is waiting.
+__nestterm_waiting=0
+__nestterm_winch() {
+    local s=$?
+    if [ "$__nestterm_waiting" = 1 ] && [ "$COLUMNS" != "$__nestterm_sent" ]; then
+        # Starship leaves finished text in PS1, so it has to be asked again.
+        if [ -n "${STARSHIP_SHELL-}" ] && declare -F starship_precmd >/dev/null; then
+            __nestterm_ps=$(starship prompt --terminal-width="$COLUMNS" \
+                --status="${STARSHIP_CMD_STATUS:-0}" \
+                --pipestatus="${STARSHIP_PIPE_STATUS[*]-}" \
+                --cmd-duration="${STARSHIP_DURATION:-0}" --shlvl="$SHLVL")
+        fi
+        __nestterm_send "$__nestterm_last"
+    fi
+    return $s
+}
+if [ -n "$__nestterm_capture" ] && [ -z "$(trap -p WINCH)" ]; then
+    trap __nestterm_winch WINCH
+fi
 # Runs last, so that it wins over hooks which set PS1.
 __nestterm_blank() {
-    local s=$? p=''
+    local s=$?
+    __nestterm_last=$s
     if [ -n "$__nestterm_capture" ]; then
         [ -n "$PS1" ] && __nestterm_ps=$PS1
-        ( exit $s )
-        eval 'p=${__nestterm_ps@P}'
-        p=${p//$'\001'/}
-        p=${p//$'\002'/}
-        p=${p//$'\a'/}
-        p=${p//$'\r'/}
-        p=${p//$'\e'/$'\x1f'}
-        p=${p//$'\n'/$'\x1e'}
-        printf '\033]133;P;%s;nestterm=%s\007' "${p:0:1800}" "$NESTTERM_TOKEN"
+        __nestterm_send $s
+        __nestterm_waiting=1
     fi
     [ -z "$__nestterm_kind" ] && PS1=''
     return $s
@@ -80,7 +107,7 @@ if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
 else
     PROMPT_COMMAND=__nestterm_prompt$'\n'${PROMPT_COMMAND-}$'\n'__nestterm_blank
 fi
-PS0=$'\033]133;C;nestterm='"$NESTTERM_TOKEN"$'\007'"${PS0-}"
+PS0=$'\033]133;C;nestterm='"$NESTTERM_TOKEN"$'\007'"${PS0-}"'${__nestterm_waiting:0:$((__nestterm_waiting=0))}'
 
 # A `fish` typed here gets command blocks and the NestTerm input too.
 if ! declare -F fish >/dev/null && ! alias fish >/dev/null 2>&1; then

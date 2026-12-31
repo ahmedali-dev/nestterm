@@ -28,17 +28,17 @@ pub fn wake() {
 
 /// A lookup which took too long to wait for.
 #[derive(Debug)]
-pub struct Pending {
-    receiver: Receiver<Vec<Entry>>,
+pub struct Pending<T = Vec<Entry>> {
+    receiver: Receiver<T>,
 }
 
-impl Pending {
-    /// The entries, once they are there. `Err` when the lookup failed.
-    pub fn poll(&self) -> Option<Vec<Entry>> {
+impl<T: Default> Pending<T> {
+    /// What was found, once it is there; nothing when the lookup failed.
+    pub fn poll(&self) -> Option<T> {
         match self.receiver.try_recv() {
             Ok(found) => Some(found),
             Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => Some(Vec::new()),
+            Err(mpsc::TryRecvError::Disconnected) => Some(T::default()),
         }
     }
 }
@@ -52,6 +52,13 @@ pub fn start(
 ) -> Result<Vec<Entry>, Pending> {
     let work =
         move || super::completion_candidates_in(&line, &history, cwd.as_deref(), &shell);
+    away(work)
+}
+
+/// Do `work`, which may touch a slow disk, away from the window's thread.
+pub fn away<T: Default + Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Pending<T>> {
     // Tests want the answer, whatever it takes.
     if cfg!(test) {
         return Ok(work());
@@ -59,10 +66,10 @@ pub fn start(
     wait(work, PATIENCE)
 }
 
-fn wait(
-    work: impl FnOnce() -> Vec<Entry> + Send + 'static,
+fn wait<T: Default + Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
     patience: Duration,
-) -> Result<Vec<Entry>, Pending> {
+) -> Result<T, Pending<T>> {
     let (send, receiver) = mpsc::channel();
     let late = Arc::new(AtomicBool::new(false));
     let is_late = late.clone();
@@ -74,11 +81,11 @@ fn wait(
         }
     });
     if spawned.is_err() {
-        return Ok(Vec::new());
+        return Ok(T::default());
     }
     match receiver.recv_timeout(patience) {
         Ok(found) => Ok(found),
-        Err(RecvTimeoutError::Disconnected) => Ok(Vec::new()),
+        Err(RecvTimeoutError::Disconnected) => Ok(T::default()),
         Err(RecvTimeoutError::Timeout) => {
             late.store(true, Ordering::SeqCst);
             // It may have finished just before the flag was set.
