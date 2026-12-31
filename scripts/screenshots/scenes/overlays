@@ -1,0 +1,14 @@
+run seq 100
+shot 1
+key ctrl+r
+sleep .4
+shot 2
+key esc
+key ctrl+shift+f
+type 9
+sleep .4
+shot 3
+key esc
+key ctrl+shift+comma
+sleep .6
+shot 4

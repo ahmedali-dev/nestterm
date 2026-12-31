@@ -1,0 +1,4 @@
+set tabs=hidden
+run vi notes.txt
+sleep .5
+shot 1

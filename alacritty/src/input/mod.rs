@@ -52,6 +52,7 @@ use crate::event::{
 use crate::message_bar::{self, Message};
 use crate::scheduler::{Scheduler, TimerId, Topic};
 
+mod editor_keys;
 pub mod keyboard;
 
 /// Run a command-palette action. Keyboard Enter and mouse click share this.

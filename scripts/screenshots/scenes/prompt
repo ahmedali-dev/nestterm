@@ -1,0 +1,8 @@
+zshrc setopt promptsubst
+zshrc PROMPT=$'%F{2}+- zsh%f${(l:COLUMNS-16:: :)}%F{3}12:00 -+%f\n%F{5}+- %~%f\n+- > '
+run seq 3
+run false
+shot 1
+size 700 500
+sleep .5
+shot 2

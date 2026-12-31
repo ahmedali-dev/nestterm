@@ -1,0 +1,7 @@
+set tabs=top
+run ls
+key ctrl+shift+t
+sleep .8
+type git ch
+sleep .8
+shot 1

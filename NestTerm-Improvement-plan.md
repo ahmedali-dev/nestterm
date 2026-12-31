@@ -75,7 +75,7 @@ Size: S = small, M = medium, L = large.
 |---|---|---|---|---|
 | 1 | `display/mod.rs` has 8,108 lines and its `draw` function has 722 | Move code out without changing behaviour: `editor.rs` (typing), `completion.rs`, `input_card.rs`, `block_view.rs`, `settings_view.rs` | No file over 2,000 lines, no function over 200 | L |
 | 2 | `key_input` is one 605-line function | One function each for input, menu, palette and settings | Each has its own tests | M |
-| 3 | The GitHub checks build on Windows and macOS, not Linux; the one Linux file (`.builds/linux.yml`) downloads and checks the original Alacritty, not NestTerm | Add a Linux job: tests, linter and RPM build | A broken Linux build fails the check | S |
+| 3 | The GitHub checks run on Windows and macOS for each push, and on Linux only for a release; the one Linux file (`.builds/linux.yml`) downloads and checks the original Alacritty, not NestTerm | Add a Linux job: tests, linter and RPM build | A broken Linux build fails the check | S |
 | 4 | The prompt is parsed several times per frame | Parse once when it arrives and keep the result with its width | One parse per prompt or resize | S |
 | 5 | No automatic check of how things look | Turn the hidden-display scripts used in this work into `scripts/screenshots.sh`: normal, failed, menu, narrow window, `vi`, each tab layout | One command takes all pictures in about a minute | M |
 | 6 | Settings live in two places: `alacritty.toml` and `~/.config/nestterm/settings` | Document who owns what; add "Open settings file" for both | No setting exists in both | S |

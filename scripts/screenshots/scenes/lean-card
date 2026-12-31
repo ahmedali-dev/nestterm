@@ -1,0 +1,5 @@
+set style=lean
+set blocks=card
+run seq 3
+run false
+shot 1

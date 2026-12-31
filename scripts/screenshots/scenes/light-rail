@@ -1,0 +1,6 @@
+set theme=gruvbox-light
+set blocks=rail
+run seq 3
+run git status
+run false
+shot 1

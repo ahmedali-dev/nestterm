@@ -1,0 +1,9 @@
+set tabs=side
+run cd src
+key ctrl+shift+t
+sleep .8
+run sleep 60
+key ctrl+shift+t
+sleep .8
+run false
+shot 1

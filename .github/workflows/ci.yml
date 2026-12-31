@@ -6,6 +6,36 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config libfreetype6-dev libfontconfig1-dev \
+            libxcb-xfixes0-dev libxkbcommon-dev python3 zsh
+      - name: Test
+        run: cargo test --workspace
+      - name: Clippy
+        run: |
+          rustup component add clippy
+          cargo clippy --workspace --all-targets
+      - name: Shell integration
+        run: |
+          bash -n alacritty_terminal/src/tty/unix/shell/bashrc
+          zsh -n alacritty_terminal/src/tty/unix/shell/zshrc
+  linux-rpm:
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          dnf install -y rust cargo cmake gcc-c++ freetype-devel fontconfig-devel \
+            libxcb-devel libxkbcommon-devel rpm-build desktop-file-utils python3
+      - name: Build the package
+        run: bash scripts/build-rpm.sh
   build:
     strategy:
       matrix:
