@@ -1,0 +1,7 @@
+# NestTerm: forward to the user's own .zshenv.
+__nestterm_dir=$ZDOTDIR
+if [[ -n $NESTTERM_ORIG_ZDOTDIR ]]; then ZDOTDIR=$NESTTERM_ORIG_ZDOTDIR; else unset ZDOTDIR; fi
+[[ -f ${ZDOTDIR:-$HOME}/.zshenv ]] && . "${ZDOTDIR:-$HOME}/.zshenv"
+NESTTERM_ORIG_ZDOTDIR=${ZDOTDIR-}
+ZDOTDIR=$__nestterm_dir
+unset __nestterm_dir

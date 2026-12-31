@@ -1,0 +1,85 @@
+# NestTerm zsh integration. Generated file; edits are overwritten.
+# Hand ZDOTDIR back first, so the user's files and history behave as usual.
+if [[ -n $NESTTERM_ORIG_ZDOTDIR ]]; then ZDOTDIR=$NESTTERM_ORIG_ZDOTDIR; else unset ZDOTDIR; fi
+[[ $HISTFILE == */.cache/nestterm/zdotdir/* ]] && HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history
+# Oh My Zsh fills in git details later by default; the input needs them now.
+zstyle ':omz:alpha:lib:git' async-prompt no
+[[ -f ${ZDOTDIR:-$HOME}/.zshrc ]] && . "${ZDOTDIR:-$HOME}/.zshrc"
+
+# With a prompt of its own, the shell's prompt is shown in the command input.
+__nestterm_capture=
+case ${NESTTERM_PROMPT:-shell} in
+    starship)
+        if [[ -n $STARSHIP_SHELL ]]; then
+            __nestterm_capture=1
+        elif (( $+commands[starship] )); then
+            if [[ -z $STARSHIP_CONFIG && ! -f ${XDG_CONFIG_HOME:-$HOME/.config}/starship.toml ]]; then
+                export STARSHIP_CONFIG=$NESTTERM_STARSHIP_PRESET
+            fi
+            eval "$(starship init zsh)"
+            __nestterm_capture=1
+        fi ;;
+    shell) __nestterm_capture=1 ;;
+esac
+
+# Tell the terminal which aliases, functions and programs exist here.
+__nestterm_seen=
+__nestterm_info() {
+    local now="$PATH|${(kv)aliases}|${#functions}|$#fpath"
+    [[ $now == $__nestterm_seen ]] && return
+    __nestterm_seen=$now
+    (
+        umask 077
+        {
+            print -r -- "P"$'\t'"$PATH"
+            local k
+            for k in ${(k)aliases}; do print -r -- "A"$'\t'"$k"$'\t'"${aliases[$k]//$'\n'/ }"; done
+            for k in ${(k)functions}; do [[ $k == _* ]] || print -r -- "F"$'\t'"$k"; done
+            for k in $fpath; do print -r -- "C"$'\t'"$k"; done
+        } >| "$HOME/.cache/nestterm/shell-$$"
+    ) 2>/dev/null
+}
+
+__nestterm_precmd() {
+    local s=$?
+    __nestterm_info
+    printf '\033]133;D;%s;nestterm=%s\007' "$s" "$NESTTERM_TOKEN"
+    printf '\033]133;A;nestterm=%s\007' "$NESTTERM_TOKEN"
+    printf '\033]7;file://%s%s?nestterm=%s&sh=%s\007' "$HOST" "$PWD" "$NESTTERM_TOKEN" "$$"
+}
+__nestterm_status() { return $1; }
+# Give the prompt back before the other hooks, in case they add to it.
+__nestterm_restore() { [[ -z $PROMPT && -n $__nestterm_ps ]] && PROMPT=$__nestterm_ps; }
+# Send the finished prompt to the input, and keep it off the output.
+__nestterm_blank() {
+    local s=$? p
+    if [[ -n $__nestterm_capture ]]; then
+        [[ -n $PROMPT ]] && __nestterm_ps=$PROMPT
+        __nestterm_status $s
+        p="$(print -rnP -- "$__nestterm_ps" 2>/dev/null)"
+        p=${p//$'\a'/}
+        p=${p//$'\r'/}
+        p=${p//$'\e'/$'\x1f'}
+        p=${p//$'\n'/$'\x1e'}
+        printf '\033]133;P;%s;nestterm=%s\007' "${p[1,1800]}" "$NESTTERM_TOKEN"
+    fi
+    PROMPT=''
+    RPROMPT=''
+}
+__nestterm_preexec() { printf '\033]133;C;nestterm=%s\007' "$NESTTERM_TOKEN"; }
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd __nestterm_precmd
+add-zsh-hook precmd __nestterm_blank
+add-zsh-hook preexec __nestterm_preexec
+precmd_functions=(__nestterm_restore $precmd_functions)
+
+# A `fish` typed here gets command blocks and the NestTerm input too.
+if (( ! $+functions[fish] && ! $+aliases[fish] )); then
+    function fish {
+        if (( $# == 0 )) && [[ -t 0 && -t 1 ]]; then
+            command fish -C "source '$HOME/.cache/nestterm/integration.fish'"
+        else
+            command fish "$@"
+        fi
+    }
+fi

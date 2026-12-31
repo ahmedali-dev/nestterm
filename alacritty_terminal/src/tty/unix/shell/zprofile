@@ -1,0 +1,7 @@
+# NestTerm: forward to the user's own .zprofile.
+__nestterm_dir=$ZDOTDIR
+if [[ -n $NESTTERM_ORIG_ZDOTDIR ]]; then ZDOTDIR=$NESTTERM_ORIG_ZDOTDIR; else unset ZDOTDIR; fi
+[[ -f ${ZDOTDIR:-$HOME}/.zprofile ]] && . "${ZDOTDIR:-$HOME}/.zprofile"
+NESTTERM_ORIG_ZDOTDIR=${ZDOTDIR-}
+ZDOTDIR=$__nestterm_dir
+unset __nestterm_dir

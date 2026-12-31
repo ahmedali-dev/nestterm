@@ -1,0 +1,39 @@
+# NestTerm's Starship preset, used only when you have no starship.toml.
+# Colours are ANSI names, so they follow the terminal theme.
+add_newline = false
+format = "$directory$git_branch$git_status$php$nodejs$python$rust$cmd_duration$line_break$character"
+
+[character]
+success_symbol = "[❯](bold green)"
+error_symbol = "[❯](bold red)"
+
+[directory]
+style = "bold blue"
+truncation_length = 4
+
+[git_branch]
+format = "on [$branch]($style) "
+style = "bold purple"
+
+[git_status]
+style = "bold red"
+
+[php]
+format = "via [php $version]($style) "
+style = "cyan"
+
+[nodejs]
+format = "via [node $version]($style) "
+style = "green"
+
+[python]
+format = "via [python $version]($style) "
+style = "yellow"
+
+[rust]
+format = "via [rust $version]($style) "
+style = "red"
+
+[cmd_duration]
+format = "took [$duration]($style) "
+style = "yellow"

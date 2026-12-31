@@ -1,0 +1,94 @@
+# NestTerm bash integration. Generated file; edits are overwritten.
+[ -f ~/.bash_profile ] && . ~/.bash_profile || { [ -f ~/.profile ] && . ~/.profile; }
+[ -f ~/.bashrc ] && . ~/.bashrc
+
+# With a prompt of its own, the shell's prompt is shown in the command input.
+# Bash before 4.4 cannot expand it, so there it stays with the output.
+__nestterm_capture=
+case "${NESTTERM_PROMPT:-shell}" in
+    starship)
+        if [ -n "${STARSHIP_SHELL-}" ]; then
+            __nestterm_capture=1
+        elif command -v starship >/dev/null 2>&1; then
+            if [ -z "${STARSHIP_CONFIG-}" ] && [ ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/starship.toml" ]; then
+                export STARSHIP_CONFIG="$NESTTERM_STARSHIP_PRESET"
+            fi
+            eval "$(starship init bash)"
+            __nestterm_capture=1
+        fi ;;
+    shell) __nestterm_capture=1 ;;
+esac
+__nestterm_kind=
+if [ -n "$__nestterm_capture" ] &&
+    (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 404 )); then
+    __nestterm_capture=
+    __nestterm_kind='kind=ext;'
+fi
+
+# Tell the terminal which aliases, functions and programs exist here.
+__nestterm_seen=
+__nestterm_info() {
+    local now="$PATH|$(alias)|$(compgen -A function)"
+    [ "$now" = "$__nestterm_seen" ] && return
+    __nestterm_seen=$now
+    (
+        umask 077
+        {
+            printf 'P\t%s\n' "$PATH"
+            alias | while IFS= read -r line; do
+                line=${line#alias }
+                value=${line#*=}
+                value=${value#\'}
+                printf 'A\t%s\t%s\n' "${line%%=*}" "${value%\'}"
+            done
+            compgen -A function | while IFS= read -r line; do printf 'F\t%s\n' "$line"; done
+        } >| "$HOME/.cache/nestterm/shell-$$"
+    ) 2>/dev/null
+}
+
+# Runs first, and hands the command's exit status on to the user's prompt hooks.
+__nestterm_prompt() {
+    local s=$?
+    # Give the prompt back first, in case other hooks add to it.
+    [ -z "$PS1" ] && [ -n "${__nestterm_ps-}" ] && PS1=$__nestterm_ps
+    __nestterm_info
+    printf '\033]133;D;%s;nestterm=%s\007' "$s" "$NESTTERM_TOKEN"
+    printf '\033]133;A;%snestterm=%s\007' "$__nestterm_kind" "$NESTTERM_TOKEN"
+    printf '\033]7;file://%s%s?nestterm=%s&sh=%s\007' "$HOSTNAME" "$PWD" "$NESTTERM_TOKEN" "$$"
+    return $s
+}
+# Runs last, so that it wins over hooks which set PS1.
+__nestterm_blank() {
+    local s=$? p=''
+    if [ -n "$__nestterm_capture" ]; then
+        [ -n "$PS1" ] && __nestterm_ps=$PS1
+        ( exit $s )
+        eval 'p=${__nestterm_ps@P}'
+        p=${p//$'\001'/}
+        p=${p//$'\002'/}
+        p=${p//$'\a'/}
+        p=${p//$'\r'/}
+        p=${p//$'\e'/$'\x1f'}
+        p=${p//$'\n'/$'\x1e'}
+        printf '\033]133;P;%s;nestterm=%s\007' "${p:0:1800}" "$NESTTERM_TOKEN"
+    fi
+    [ -z "$__nestterm_kind" ] && PS1=''
+    return $s
+}
+if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+    PROMPT_COMMAND=(__nestterm_prompt "${PROMPT_COMMAND[@]}" __nestterm_blank)
+else
+    PROMPT_COMMAND=__nestterm_prompt$'\n'${PROMPT_COMMAND-}$'\n'__nestterm_blank
+fi
+PS0=$'\033]133;C;nestterm='"$NESTTERM_TOKEN"$'\007'"${PS0-}"
+
+# A `fish` typed here gets command blocks and the NestTerm input too.
+if ! declare -F fish >/dev/null && ! alias fish >/dev/null 2>&1; then
+    function fish {
+        if [[ $# -eq 0 && -t 0 && -t 1 ]]; then
+            command fish -C "source '$HOME/.cache/nestterm/integration.fish'"
+        else
+            command fish "$@"
+        fi
+    }
+fi
