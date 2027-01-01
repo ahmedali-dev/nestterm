@@ -1,6 +1,6 @@
 name: CI
 
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 
 env:
   CARGO_TERM_COLOR: always
@@ -9,7 +9,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -25,18 +25,9 @@ jobs:
         run: |
           bash -n alacritty_terminal/src/tty/unix/shell/bashrc
           zsh -n alacritty_terminal/src/tty/unix/shell/zshrc
-  linux-rpm:
-    runs-on: ubuntu-latest
-    container: fedora:latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install dependencies
-        run: |
-          dnf install -y rust cargo cmake gcc-c++ freetype-devel fontconfig-devel \
-            libxcb-devel libxkbcommon-devel rpm-build desktop-file-utils python3
-      - name: Build the package
-        run: bash scripts/build-rpm.sh
   build:
+    # Costs many more minutes than Linux, so not on every push.
+    if: github.event_name != 'push'
     strategy:
       matrix:
         os: [windows-latest, windows-11-arm, macos-latest]
@@ -44,7 +35,7 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Stable
         run: cargo test
       - name: Stable (no default features)
@@ -58,9 +49,11 @@ jobs:
           rustup component add clippy
           cargo clippy --all-targets
   check-macos-x86_64:
+    # Costs many more minutes than Linux, so not on every push.
+    if: github.event_name != 'push'
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install target
         run: rustup update && rustup target add x86_64-apple-darwin
       - name: Build

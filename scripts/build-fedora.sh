@@ -52,7 +52,8 @@ for arg in "$@"; do
 done
 
 [ "$(uname -s)" = Linux ] || die "this script is for Fedora; on a Mac use build-macos.sh"
-[ "$(id -u)" -ne 0 ] || die "run it as your own user, not with sudo"
+# A build server's container has no other user.
+[ "$(id -u)" -ne 0 ] || [ -n "${CI:-}" ] || die "run it as your own user, not with sudo"
 
 if [ "$deps" -eq 1 ]; then
     command -v dnf >/dev/null || die "dnf not found; on other systems use --no-deps"
