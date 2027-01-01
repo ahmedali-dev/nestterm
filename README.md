@@ -1,15 +1,23 @@
 <p align="center">
-    <img width="200" alt="Alacritty Logo" src="https://raw.githubusercontent.com/alacritty/alacritty/master/extra/logo/compat/alacritty-term%2Bscanlines.png">
+  <img src="extra/logo/nestterm/nestterm.svg" width="160" alt="NestTerm icon">
 </p>
 
-<h1 align="center">Alacritty - A fast, cross-platform, OpenGL terminal emulator</h1>
+<h1 align="center">NestTerm</h1>
+
+<p align="center">A terminal with a command editor, output blocks, tabs, panes and completion.</p>
 
 <p align="center">
-  <img alt="Alacritty - A fast, cross-platform, OpenGL terminal emulator"
-       src="https://raw.githubusercontent.com/alacritty/alacritty/master/extra/promo/alacritty-readme.png">
+  <img src="extra/promo/nestterm-readme.png" width="820" alt="NestTerm showing finished commands as blocks, with the command input and its menu at the bottom">
 </p>
 
-## About
+- **Download** for Fedora, Ubuntu and Arch Linux: [releases page](https://github.com/ahmedali-dev/nestterm/releases)
+- **What it does and how to use it**: [README-NEST.md](README-NEST.md)
+- **Settings**: [docs/settings.md](docs/settings.md)
+
+NestTerm is a modified [Alacritty](https://github.com/alacritty/alacritty). The rest
+of this page is Alacritty's own readme.
+
+## About Alacritty
 
 Alacritty is a modern terminal emulator that comes with sensible defaults, but
 allows for extensive [configuration](#configuration). By integrating with other

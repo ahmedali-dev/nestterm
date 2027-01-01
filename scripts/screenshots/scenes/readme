@@ -1,0 +1,13 @@
+zshrc export GIT_PAGER=cat PAGER=cat
+zshrc PROMPT='%F{blue}%~%f %F{green}❯%f '
+run printf '# Nest\nA small project.\n' > README.md && printf 'build:\n\techo built\n' > Makefile
+run git add . && git -c user.name=Nest -c user.email=nest@localhost commit -qm "First version"
+key ctrl+l
+sleep .4
+run git log --oneline --stat --color
+run ls --color -p
+run make build
+run cat missing.txt
+type git s
+sleep .9
+shot 1
