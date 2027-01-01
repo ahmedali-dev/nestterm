@@ -1,0 +1,27 @@
+set notify=on
+key ctrl+shift+t
+sleep 1
+click 1 150 18
+click 1 150 18
+sleep .4
+type build
+shot 1
+key enter
+sleep .4
+key ctrl+shift+p
+type go to
+sleep .4
+shot 2
+key esc
+run printf 'ok one\nError two\nok three\nan error here\n'
+key ctrl+shift+up
+key enter
+sleep .3
+key up
+key up
+key up
+key enter
+type error
+key enter
+sleep .5
+shot 3

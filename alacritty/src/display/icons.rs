@@ -33,6 +33,8 @@ pub enum Icon {
     Code,
     Bookmark,
     Rerun,
+    /// Three dots: more to choose from.
+    More,
 }
 
 impl Icon {
@@ -178,6 +180,12 @@ pub fn draw(
         Icon::Plus => {
             pen.line((8., 3.), (8., 13.));
             pen.line((3., 8.), (13., 8.));
+        },
+        Icon::More => {
+            let dot = pen.tone(1.);
+            for y in [2.4, 6.9, 11.4] {
+                pen.block(6.9, y, 2.2, 2.2, 1.1, dot);
+            }
         },
         Icon::Close => {
             pen.line((3.5, 3.5), (12.5, 12.5));

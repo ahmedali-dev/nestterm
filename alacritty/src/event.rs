@@ -626,17 +626,21 @@ pub struct SearchState {
 
     /// Compiled search automatons.
     dfas: Option<RegexSearch>,
+
+    /// Search only in the block with this id.
+    pub scope: Option<u64>,
+
+    /// How many matches there are.
+    pub tally: crate::display::Tally,
+
+    /// What was typed is not a valid expression.
+    pub broken: bool,
 }
 
 impl SearchState {
     /// Search regex text if a search is active.
     pub fn regex(&self) -> Option<&String> {
         self.history_index.and_then(|index| self.history.get(index))
-    }
-
-    /// Direction of the search from the search origin.
-    pub fn direction(&self) -> Direction {
-        self.direction
     }
 
     /// Focused match during vi-less search.
@@ -670,6 +674,9 @@ impl Default for SearchState {
             history: Default::default(),
             origin: Default::default(),
             dfas: Default::default(),
+            scope: Default::default(),
+            tally: Default::default(),
+            broken: Default::default(),
         }
     }
 }
@@ -774,6 +781,11 @@ impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionCon
         if self.display.hover_tabs(x, y) {
             *self.dirty = true;
         }
+        let pressed = self.mouse.left_button_state == ElementState::Pressed;
+        if self.display.drag_setting(x, pressed) {
+            *self.dirty = true;
+            return true;
+        }
         let dragging = self.display.drag_tab_edge(x);
         if dragging {
             *self.dirty = true;
@@ -875,6 +887,32 @@ impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionCon
             }
             return true;
         }
+        if let Some(menu) = &self.display.block_menu {
+            let (x, y) = (self.mouse.x as f32, self.mouse.y as f32);
+            let chosen = menu.hit(&self.display.size_info, x, y).and_then(|i| menu.action(i));
+            let id = menu.id;
+            self.display.block_menu = None;
+            self.display.press_taken = true;
+            *self.dirty = true;
+            if let Some(action) = chosen.filter(|_| button == MouseButton::Left) {
+                self.block_action(id, action);
+            }
+            return true;
+        }
+        // A right click lists what a block can do. Programs which take the mouse
+        // keep theirs, and with text selected it extends the selection.
+        if button == MouseButton::Right
+            && self.blocks_shown()
+            && self.selection_is_empty()
+            && !self.terminal.mode().intersects(TermMode::MOUSE_MODE)
+        {
+            let (x, y) = (self.mouse.x, self.mouse.y);
+            if let Some(span) = self.display.block_at(&self.terminal.blocks_in_view(), x, y) {
+                self.display.open_block_menu(&span, Some((x as f32, y as f32)));
+                *self.dirty = true;
+                return true;
+            }
+        }
         if button == MouseButton::Left && self.press_spot() {
             self.display.press_taken = true;
             return true;
@@ -898,10 +936,140 @@ impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionCon
             use crate::display::tabs::TabRequest;
             self.display.tab_held = matches!(request, Some(TabRequest::Select(_)));
             self.display.press_taken = true;
+            // A second click names the tab, which is on screen by then.
+            if let Some(TabRequest::Select(index)) = request {
+                let now = Instant::now();
+                let again = self.display.tab_clicked.take().is_some_and(|(last, when)| {
+                    last == index && now - when < Duration::from_millis(400)
+                });
+                if again && index == self.display.active_tab && !self.display.settings_active() {
+                    self.rename_tab();
+                } else {
+                    self.display.tab_clicked = Some((index, now));
+                }
+            }
             self.display.tab_request = request;
             *self.dirty = true;
         }
         true
+    }
+
+    fn step_block(&mut self, older: bool) {
+        let selected = self.display.selected_block;
+        // The newest block comes first; going past it lets go.
+        let next = if selected.is_none() && !older {
+            None
+        } else {
+            self.terminal.neighbour_block(selected, older)
+        };
+        self.display.selected_block = next;
+        self.terminal.selection = None;
+        match next {
+            Some(id) => self.terminal.show_block(id),
+            None => self.terminal.scroll_display(Scroll::Bottom),
+        }
+        *self.dirty = true;
+    }
+
+    fn open_block_menu(&mut self) -> bool {
+        let Some(id) = self.display.selected_block.filter(|_| self.blocks_shown()) else {
+            return false;
+        };
+        self.terminal.show_block(id);
+        let Some(span) = self.block_in_view(id) else { return false };
+        self.display.open_block_menu(&span, None);
+        *self.dirty = true;
+        true
+    }
+
+    fn rename_tab(&mut self) {
+        let name = self.display.tab_name.clone().unwrap_or_default();
+        self.display.command_input.ask(crate::display::Ask::TabName, name);
+        *self.dirty = true;
+    }
+
+    fn go_to_failure(&mut self) {
+        if let Some(id) = self.terminal.failed_block(self.display.selected_block) {
+            self.display.selected_block = Some(id);
+            self.terminal.show_block(id);
+        }
+        *self.dirty = true;
+    }
+
+    fn block_action(&mut self, id: u64, action: crate::display::BlockAction) {
+        use crate::display::BlockAction;
+        let text = match action {
+            BlockAction::CopyAll => self.terminal.block_text(id),
+            BlockAction::CopyCommand => self.terminal.block_command(id),
+            BlockAction::CopyOutput => self.terminal.block_output(id),
+            BlockAction::Reuse => {
+                if let Some(command) = self.terminal.block_command(id) {
+                    self.display.command_input.replace(&command);
+                    self.display.selected_block = None;
+                }
+                None
+            },
+            BlockAction::Bookmark => {
+                self.terminal.toggle_block_bookmark(id);
+                None
+            },
+            BlockAction::Fold => {
+                self.terminal.toggle_block_fold(id);
+                None
+            },
+            BlockAction::Filter => {
+                self.display.command_input.ask(crate::display::Ask::Filter(id), String::new());
+                None
+            },
+            BlockAction::Find => {
+                self.start_search(Direction::Right);
+                self.search_state.scope = Some(id);
+                None
+            },
+        };
+        if let Some(text) = text {
+            self.clipboard.store(ClipboardType::Clipboard, text);
+        }
+        self.display.pending_update.dirty = true;
+        *self.dirty = true;
+    }
+
+    fn find_tool(&mut self, tool: crate::display::FindTool) {
+        use crate::display::{FindTool, learn};
+        match tool {
+            FindTool::Case => learn::FIND_CASE.set(!learn::FIND_CASE.get()),
+            FindTool::Regex => learn::FIND_REGEX.set(!learn::FIND_REGEX.get()),
+            FindTool::Block => {
+                self.search_state.scope = match self.search_state.scope {
+                    Some(_) => None,
+                    // The selected block, or the newest.
+                    None => {
+                        let selected = self.display.selected_block;
+                        selected.or_else(|| self.terminal.neighbour_block(None, true))
+                    },
+                };
+            },
+            FindTool::Previous => return self.advance_search_origin(Direction::Left),
+            FindTool::Next => return self.advance_search_origin(Direction::Right),
+            FindTool::Close => return self.cancel_search(),
+        }
+        self.search_state.focused_match = None;
+        self.update_search();
+        *self.dirty = true;
+    }
+
+    fn answer(&mut self, ask: crate::display::Ask, text: &str) {
+        use crate::display::Ask;
+        match ask {
+            Ask::TabName => self.display.tab_name = Some(text.to_string()).filter(|t| !t.is_empty()),
+            Ask::Filter(id) if !text.is_empty() => {
+                self.terminal.filter_block(id, text);
+                self.terminal.show_block(id);
+            },
+            Ask::Filter(_) => (),
+        }
+        self.display.pending_update.dirty = true;
+        *self.dirty = true;
     }
 
     fn set_theme(&mut self, id: &str) {
@@ -1761,6 +1929,7 @@ impl<'a, N: Notify + 'a, T: EventListener> ActionContext<'a, N, T> {
 
     /// Do what the button or chip under the pointer is for.
     fn press_spot(&mut self) -> bool {
+        use crate::display::BlockAction;
         use crate::display::cards::{Spot, Tool};
         let Some(spot) = self.display.spot_at(self.mouse.x, self.mouse.y) else { return false };
         let ci = &mut self.display.command_input;
@@ -1775,18 +1944,19 @@ impl<'a, N: Notify + 'a, T: EventListener> ActionContext<'a, N, T> {
             Spot::Insert(command) => ci.replace(&command),
             Spot::Top(id) => self.terminal.scroll_to_block(id),
             Spot::Tool(id, Tool::Copy) => {
-                if let Some(text) = self.terminal.block_text(id) {
-                    self.clipboard.store(ClipboardType::Clipboard, text);
-                    self.display.copied_block = Some(id);
+                self.block_action(id, BlockAction::CopyAll);
+                self.display.copied_block = Some(id);
+            },
+            Spot::Tool(id, Tool::Reuse) => self.block_action(id, BlockAction::Reuse),
+            Spot::Tool(id, Tool::Bookmark) => self.block_action(id, BlockAction::Bookmark),
+            Spot::Tool(id, Tool::Fold) => self.block_action(id, BlockAction::Fold),
+            Spot::Tool(id, Tool::More) => {
+                let at = (self.mouse.x as f32, self.mouse.y as f32 + 8.);
+                if let Some(span) = self.block_in_view(id) {
+                    self.display.open_block_menu(&span, Some(at));
                 }
             },
-            Spot::Tool(id, Tool::Reuse) => {
-                if let Some(command) = self.terminal.block_command(id) {
-                    ci.replace(&command);
-                }
-            },
-            Spot::Tool(id, Tool::Bookmark) => self.terminal.toggle_block_bookmark(id),
-            Spot::Tool(id, Tool::Fold) => _ = self.terminal.toggle_block_fold(id),
+            Spot::Find(tool) => self.find_tool(tool),
         }
         self.display.hovered_spot = None;
         self.display.pending_update.dirty = true;
@@ -1811,7 +1981,14 @@ impl<'a, N: Notify + 'a, T: EventListener> ActionContext<'a, N, T> {
             self.search_state.dfas = None;
         } else {
             // Create search dfas for the new regex string.
-            self.search_state.dfas = RegexSearch::new(regex).ok();
+            use crate::display::learn;
+            let regex =
+                crate::display::find_pattern(regex, learn::FIND_CASE.get(), learn::FIND_REGEX.get());
+            self.search_state.dfas = RegexSearch::new(&regex).ok();
+            self.search_state.broken = self.search_state.dfas.is_none();
+            if self.search_state.broken {
+                self.search_state.focused_match = None;
+            }
 
             // Update search highlighting.
             self.goto_match(MAX_SEARCH_WHILE_TYPING);
@@ -1846,6 +2023,7 @@ impl<'a, N: Notify + 'a, T: EventListener> ActionContext<'a, N, T> {
 
     /// Jump to the first regex match from the search origin.
     fn goto_match(&mut self, mut limit: Option<usize>) {
+        let scope = self.search_state.scope.and_then(|id| self.terminal.block_lines(id));
         let dfas = match &mut self.search_state.dfas {
             Some(dfas) => dfas,
             None => return,
@@ -1857,7 +2035,26 @@ impl<'a, N: Notify + 'a, T: EventListener> ActionContext<'a, N, T> {
         // Jump to the next match.
         let direction = self.search_state.direction;
         let clamped_origin = self.search_state.origin.grid_clamp(self.terminal, Boundary::Grid);
-        match self.terminal.search_next(dfas, clamped_origin, direction, Side::Left, limit) {
+        let found = match scope {
+            // Around the block and back to its other end.
+            Some(lines) => {
+                limit = None;
+                let (matches, _) = crate::display::hint::count_matches(self.terminal, dfas, lines);
+                let next = match direction {
+                    Direction::Right => {
+                        let next = matches.iter().find(|m| *m.start() >= clamped_origin);
+                        next.or(matches.first())
+                    },
+                    Direction::Left => {
+                        let next = matches.iter().rev().find(|m| *m.end() <= clamped_origin);
+                        next.or(matches.last())
+                    },
+                };
+                next.cloned()
+            },
+            None => self.terminal.search_next(dfas, clamped_origin, direction, Side::Left, limit),
+        };
+        match found {
             Some(regex_match) => {
                 let old_offset = self.terminal.grid().display_offset() as i32;
 
@@ -1867,6 +2064,12 @@ impl<'a, N: Notify + 'a, T: EventListener> ActionContext<'a, N, T> {
                 } else {
                     // Select the match when vi mode is not active.
                     self.terminal.scroll_to_point(*regex_match.start());
+                    // The search bar covers the first rows.
+                    let offset = self.terminal.grid().display_offset() as i32;
+                    let row = regex_match.start().line.0 + offset;
+                    if row < 3 {
+                        self.terminal.scroll_display(Scroll::Delta(3 - row));
+                    }
                 }
 
                 // Update the focused match.
@@ -1894,8 +2097,30 @@ impl<'a, N: Notify + 'a, T: EventListener> ActionContext<'a, N, T> {
                 self.search_state.focused_match = None;
             },
         }
+        self.count_matches();
 
         *self.dirty = true;
+    }
+
+    /// Find out which match is shown, and of how many.
+    fn count_matches(&mut self) {
+        let everything = (self.terminal.topmost_line(), self.terminal.bottommost_line());
+        let scope = self.search_state.scope.and_then(|id| self.terminal.block_lines(id));
+        let search = &mut *self.search_state;
+        search.tally = Default::default();
+        let Some(dfas) = &mut search.dfas else { return };
+        let (matches, more) =
+            crate::display::hint::count_matches(self.terminal, dfas, scope.unwrap_or(everything));
+        let at = search
+            .focused_match
+            .as_ref()
+            .and_then(|focused| matches.iter().position(|m| m.start() == focused.start()));
+        search.tally = crate::display::Tally { at, total: matches.len(), more };
+    }
+
+    /// The block in view with this id.
+    fn block_in_view(&self, id: u64) -> Option<alacritty_terminal::term::blocks::BlockSpan> {
+        self.terminal.blocks_in_view().into_iter().find(|span| span.id == id)
     }
 
     /// Cleanup the search state.
@@ -1906,6 +2131,8 @@ impl<'a, N: Notify + 'a, T: EventListener> ActionContext<'a, N, T> {
         self.display.damage_tracker.frame().mark_fully_damaged();
         self.display.pending_update.dirty = true;
         self.search_state.history_index = None;
+        self.search_state.scope = None;
+        self.search_state.tally = Default::default();
 
         // Clear focused match.
         self.search_state.focused_match = None;

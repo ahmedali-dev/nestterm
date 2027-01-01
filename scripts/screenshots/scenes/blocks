@@ -1,0 +1,26 @@
+run seq 12
+run ls /nowhere
+run printf 'ok one\nError two\nok three\nan error here\n'
+key ctrl+shift+up
+key ctrl+shift+up
+sleep .3
+shot 1
+key enter
+sleep .4
+shot 2
+key esc
+click 3 300 380
+sleep .4
+shot 3
+key esc
+key ctrl+shift+f
+type e.*o
+sleep .4
+shot 4
+key alt+r
+sleep .3
+shot 5
+key esc
+key ctrl+r
+sleep .4
+shot 6

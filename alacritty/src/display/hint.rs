@@ -331,6 +331,33 @@ pub fn visible_regex_match_iter<'a, T>(
         .take_while(move |rm| rm.start().line <= viewport_end)
 }
 
+/// All matches in these lines, and whether counting stopped early. It takes no
+/// longer than a key press may.
+pub fn count_matches<T>(
+    term: &Term<T>,
+    regex: &mut RegexSearch,
+    (first, last): (Line, Line),
+) -> (Vec<Match>, bool) {
+    const MOST: usize = 9999;
+    const STEP: i32 = 200;
+    const PATIENCE: std::time::Duration = std::time::Duration::from_millis(25);
+    let began = std::time::Instant::now();
+    let mut found: Vec<Match> = Vec::new();
+    let mut from = first;
+    while from <= last {
+        // In parts, as a search without a match says nothing until its end.
+        let until = Line((from.0 + STEP).min(last.0));
+        let end = term.line_search_right(Point::new(until, Column(0)));
+        let start = Point::new(from, Column(0));
+        found.extend(RegexIter::new(start, end, Direction::Right, term, regex));
+        from = end.line + 1;
+        if from <= last && (found.len() > MOST || began.elapsed() > PATIENCE) {
+            return (found, true);
+        }
+    }
+    (found, false)
+}
+
 /// Iterate over all visible hyperlinks, yanking only unique ones.
 pub fn visible_unique_hyperlinks_iter<T>(term: &Term<T>) -> impl Iterator<Item = Match> + '_ {
     let mut display_iter = term.grid().display_iter().peekable();

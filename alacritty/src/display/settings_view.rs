@@ -12,6 +12,7 @@ pub(super) fn switch_of(row: settings_panel::Row) -> Option<&'static learn::Swit
         Row::Ghost => &learn::GHOST,
         Row::HiddenFiles => &learn::HIDDEN_FILES,
         Row::FollowSystem => &learn::FOLLOW_SYSTEM,
+        Row::Notify => &learn::NOTIFY,
         _ => return None,
     })
 }
@@ -127,6 +128,7 @@ impl Display {
             Effect::Change(row, step) => self.change_setting(row, step, config),
             Effect::Set(row, value) => self.set_choice(row, value, config),
             Effect::Apply(row, item, text) => self.apply_text(row, item, &text, config),
+            Effect::Slide(row, place) => self.slide_setting(row, place),
             Effect::Reset(row) => self.reset_setting(row, config),
         }
         // The chosen row stays in view, wherever it went.
@@ -138,6 +140,56 @@ impl Display {
     }
 
     /// Use what was typed on a settings row.
+    fn slide_setting(&mut self, row: settings_panel::Row, place: u32) {
+        use settings_panel::Row;
+        match row {
+            Row::Number(field) => {
+                let value = field.at_place(place);
+                if value != shape::current().get(field) {
+                    self.set_shape(field, value);
+                }
+            },
+            Row::Strength => {
+                let wanted = (place as f32 / 50.).round() * 0.05;
+                if (wanted - self.background_opacity).abs() > 0.01 {
+                    self.fade_background(wanted - self.background_opacity);
+                }
+            },
+            _ => (),
+        }
+    }
+
+    /// Follow the pointer while a track is held. Returns whether one is.
+    pub fn drag_setting(&mut self, x: usize, pressed: bool) -> bool {
+        let layout = self.settings_active().then(|| self.settings_layout()).flatten();
+        let Some(panel) = &mut self.settings else { return false };
+        if !pressed {
+            panel.sliding = None;
+        }
+        let Some(layout) = layout.filter(|_| panel.sliding.is_some()) else { return false };
+        if let settings_panel::Effect::Slide(row, place) = panel.slide(&layout, x as f32) {
+            self.slide_setting(row, place);
+        }
+        true
+    }
+
+    /// Open the settings file (0) or the terminal's own (1) in an editor.
+    pub fn open_settings_file(&mut self, which: usize, config: &UiConfig) {
+        let path = match which {
+            0 => alacritty_terminal::settings::directory().map(|dir| dir.join("settings")),
+            _ => config.config_paths.first().cloned(),
+        };
+        let message = match path.filter(|path| path.is_file()) {
+            Some(path) => {
+                system::open(&path);
+                format!("Opened {}", path.display())
+            },
+            None if which == 0 => "Nothing has been changed yet, so there is no file".into(),
+            None => "You have no alacritty.toml; the defaults are used".into(),
+        };
+        self.say(message);
+    }
+
     pub(super) fn apply_text(
         &mut self,
         row: settings_panel::Row,
@@ -256,6 +308,8 @@ impl Display {
             }
         } else if row == Row::ThemeActions {
             self.theme_button(index, config);
+        } else if row == Row::Files {
+            self.open_settings_file(index, config);
         } else if row == Row::Theme {
             if let Some(theme) = theme::all().get(index) {
                 self.set_theme(theme.id, config);
@@ -291,7 +345,17 @@ impl Display {
                 &BlockStyle::NAMES.map(|s| s.0),
                 self.command_input.block_style.name(),
             ),
-            Row::Number(field) => Control::Stepper(field.show(shape::current().get(field))),
+            Row::Number(field) => {
+                let value = shape::current().get(field);
+                Control::Slider { value: field.show(value), at: field.place(value) }
+            },
+            Row::Strength => Control::Slider {
+                value: self.setting_value(row),
+                at: (self.background_opacity * 1000.) as u32,
+            },
+            Row::Files => {
+                Control::Buttons(vec!["NestTerm settings".into(), "alacritty.toml".into()])
+            },
             // Built-in themes cannot be deleted.
             Row::ThemeActions if theme::is_custom(&self.theme) => {
                 Control::Buttons(vec!["New copy".into(), "Delete".into()])
@@ -353,10 +417,14 @@ impl Display {
     /// `follow` brings the chosen row into view; the wheel may leave it.
     pub(super) fn settings_layout_at(&self, follow: bool) -> Option<settings_panel::Layout> {
         let panel = self.settings.as_ref()?;
+        let mut section = "";
+        let headed = panel.query.is_empty();
         let entries = panel
             .rows()
             .into_iter()
             .map(|row| settings_panel::Entry {
+                heading: (headed && std::mem::replace(&mut section, row.section()) != row.section())
+                    .then(|| row.section()),
                 row,
                 control: self.setting_control(row),
                 changed: self.setting_changed(row),
@@ -506,6 +574,7 @@ impl Display {
             | Row::AskHelp
             | Row::Ghost
             | Row::HiddenFiles
+            | Row::Notify
             | Row::FollowSystem => {
                 let Some(switch) = switch_of(row) else { return };
                 switch.set(!switch.get());
@@ -523,6 +592,7 @@ impl Display {
             },
             Row::ImagePath
             | Row::ThemeActions
+            | Row::Files
             | Row::ThemeName
             | Row::Colors
             | Row::ThemeImport => (),
@@ -655,6 +725,9 @@ impl Display {
             if entry.area.height == 0. {
                 continue;
             }
+            if let Some((text, y)) = entry.heading {
+                texts.push((text.into(), entry.area.x + 0.5 * cw, y, ui.accent));
+            }
             let active = i == selected;
             let a = entry.area;
             let back = if active { mix(card, ui.accent, 0.08) } else { card };
@@ -778,8 +851,27 @@ impl Display {
                         ));
                     }
                 },
-                Control::Stepper(value) => {
-                    let Some(&part) = entry.parts.first() else { continue };
+                Control::Stepper(value) | Control::Slider { value, .. } => {
+                    let Some(&part) = entry.parts.last() else { continue };
+                    if let (Control::Slider { at, .. }, Some(&track)) =
+                        (&entry.control, entry.parts.first().filter(|track| track.width > 0.))
+                    {
+                        let thick = (4. * scale).floor();
+                        let y = track.y + (track.height - thick) / 2.;
+                        let bar = tabs::Area { y, height: thick, ..track };
+                        fill(&mut rects, bar, mix(surface, fg, 0.18), thick / 2.);
+                        let done = track.width * *at as f32 / 1000.;
+                        let filled = tabs::Area { width: done, ..bar };
+                        fill(&mut rects, filled, ui.accent, thick / 2.);
+                        let side = (0.8 * ch).floor();
+                        let knob = tabs::Area {
+                            x: track.x + done - side / 2.,
+                            y: track.y + (track.height - side) / 2.,
+                            width: side,
+                            height: side,
+                        };
+                        boxed(&mut rects, knob, ui.accent, surface, side / 2.);
+                    }
                     boxed(&mut rects, part, mix(surface, fg, 0.14), well, 10. * scale);
                     let y = part.y + (part.height - ch) / 2.;
                     let arrow = if active { ui.accent } else { ui.muted };
@@ -829,6 +921,15 @@ impl Display {
                     }
                 },
                 Control::Swatches(values) => {
+                    // Text which is hard to read is said to be so.
+                    let found = design::contrast(fg, bg);
+                    if found < 4.5 {
+                        let note = format!("Text is hard to read on this background ({found:.1} of 4.5)");
+                        let left = entry.label.0 + 10. * cw;
+                        let note = fit(&note, a.x + a.width - left - cw);
+                        let wide = design::width(&note) as f32 * cw;
+                        texts.push((note, a.x + a.width - wide - 1.5 * cw, entry.label.1, ui.error));
+                    }
                     for (n, (value, &card)) in values.iter().zip(&entry.parts).enumerate() {
                         let chosen = active && n == item;
                         let edge = if chosen { ui.accent } else { mix(surface, fg, 0.14) };

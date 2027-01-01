@@ -12,6 +12,7 @@ use alacritty_terminal::term::TermMode;
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
 use crate::config::{Action, BindingKey, BindingMode, KeyBinding};
+use crate::display::FindTool;
 use crate::display::settings_panel::{PanelInput, PanelKey};
 use crate::display::tabs::TabRequest;
 use crate::display::window::ImeInhibitor;
@@ -115,6 +116,51 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
             return true;
         }
 
+        if self.ctx.display().block_menu.is_some() {
+            let display = self.ctx.display();
+            let menu = display.block_menu.as_mut();
+            let mut chosen = None;
+            match key.logical_key {
+                Key::Named(NamedKey::ArrowUp) => _ = menu.map(|menu| menu.step(false)),
+                Key::Named(NamedKey::ArrowDown | NamedKey::Tab) => _ = menu.map(|menu| menu.step(true)),
+                Key::Named(NamedKey::Enter) => {
+                    chosen = menu.and_then(|menu| Some((menu.id, menu.action(menu.selected)?)));
+                    display.block_menu = None;
+                },
+                Key::Named(NamedKey::Escape) => display.block_menu = None,
+                _ => return true,
+            }
+            if let Some((id, action)) = chosen {
+                self.ctx.block_action(id, action);
+            }
+            self.ctx.mark_dirty();
+            return true;
+        }
+
+        if self.ctx.search_active() && mods == ModifiersState::ALT {
+            let tool = match &key.logical_key {
+                Key::Character(c) if c.eq_ignore_ascii_case("c") => Some(FindTool::Case),
+                Key::Character(c) if c.eq_ignore_ascii_case("r") => Some(FindTool::Regex),
+                Key::Character(c) if c.eq_ignore_ascii_case("b") => Some(FindTool::Block),
+                _ => None,
+            };
+            if let Some(tool) = tool {
+                self.ctx.find_tool(tool);
+                return true;
+            }
+        }
+
+        // With nothing typed, Enter is for the selected block.
+        if key.logical_key == Key::Named(NamedKey::Enter)
+            && mods.is_empty()
+            && !self.ctx.search_active()
+            && self.ctx.display().command_input.text.is_empty()
+            && !self.ctx.display().command_input.palette_open
+            && self.ctx.open_block_menu()
+        {
+            return true;
+        }
+
         // Typing lets a picked block go; shortcuts such as Copy keep it.
         let typing = match &key.logical_key {
             Key::Character(_) => !mods.control_key() && !mods.super_key(),
@@ -187,6 +233,19 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
             return true;
         }
 
+        // Walk through the blocks.
+        if let Key::Named(named @ (NamedKey::ArrowUp | NamedKey::ArrowDown)) = key.logical_key {
+            let mode = *self.ctx.terminal().mode();
+            if mods == ModifiersState::CONTROL | ModifiersState::SHIFT
+                && !mode.intersects(TermMode::ALT_SCREEN | TermMode::VI)
+                && self.ctx.display().command_input.active
+                && !self.ctx.display().command_input.palette_open
+            {
+                self.ctx.step_block(named == NamedKey::ArrowUp);
+                return true;
+            }
+        }
+
         // NestTerm command input bar toggle: Cmd+I / Ctrl+Shift+I.
         if matches!(&key.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("i"))
             && (mods.super_key() || (mods.control_key() && mods.shift_key()))
@@ -203,6 +262,7 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
         {
             let ci = &mut self.ctx.display().command_input;
             ci.active = true;
+            ci.asking = None;
             ci.palette_open = !ci.palette_open || ci.history_search;
             ci.history_search = false;
             ci.popup_open = ci.palette_open;
@@ -295,6 +355,15 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
         let ci = &mut self.ctx.display().command_input;
         let letter = |c: &str| matches!(key, Key::Character(k) if k.eq_ignore_ascii_case(c));
         match key {
+            Key::Named(NamedKey::Enter) if ci.asking.is_some() => {
+                let text = ci.palette_query.trim().to_string();
+                let ask = ci.asking;
+                ci.close_popup();
+                ci.palette_query.clear();
+                if let Some(ask) = ask {
+                    self.ctx.answer(ask, &text);
+                }
+            },
             Key::Named(NamedKey::Enter) => {
                 let picked = ci.popup.get(ci.popup_sel).cloned();
                 if let Some((action, ..)) = picked.filter(|entry| entry.1 != "none") {

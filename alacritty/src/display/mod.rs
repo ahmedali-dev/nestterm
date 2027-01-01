@@ -28,7 +28,7 @@ use unicode_width::UnicodeWidthChar;
 
 use alacritty_terminal::event::{EventListener, OnResize, WindowSize};
 use alacritty_terminal::grid::Dimensions as TermDimensions;
-use alacritty_terminal::index::{Column, Direction, Line, Point};
+use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::selection::Selection;
 use alacritty_terminal::term::blocks::BlockSpan;
 use alacritty_terminal::term::cell::Flags;
@@ -85,9 +85,11 @@ pub mod theme;
 pub mod warp;
 pub mod window;
 
+mod block_menu;
 mod block_view;
 mod completion;
 mod editor;
+mod find_bar;
 mod frame;
 mod input_card;
 #[cfg(test)]
@@ -96,9 +98,11 @@ mod settings_view;
 mod size;
 mod tab_view;
 
+pub use block_menu::BlockAction;
 pub use block_view::*;
 pub use completion::*;
 pub use editor::*;
+pub use find_bar::{FindTool, Tally, pattern as find_pattern};
 pub use input_card::*;
 pub use size::*;
 pub use tab_view::*;
@@ -108,15 +112,6 @@ mod damage;
 mod meter;
 pub mod options;
 pub mod paths;
-
-/// Label for the forward terminal search bar.
-const FORWARD_SEARCH_LABEL: &str = "Search down…";
-
-/// Label for the backward terminal search bar.
-const BACKWARD_SEARCH_LABEL: &str = "Search up…";
-
-/// Rows the search field takes from the grid.
-pub const SEARCH_ROWS: usize = 2;
 
 /// The character used to shorten the visible text like uri preview or search regex.
 const SHORTENER: char = '…';
@@ -238,6 +233,9 @@ impl BlockStyle {
     }
 }
 
+/// Folders which exist, or the search for them.
+type FoundFolders = Result<Vec<String>, lookup::Pending<Vec<String>>>;
+
 /// Everything the display remembers about one tab's shell.
 pub struct TabView {
     pub command_input: CommandInput,
@@ -247,6 +245,8 @@ pub struct TabView {
     pub shell_ps: Option<String>,
     running_since: Option<std::time::Instant>,
     pub shell_cwd: Option<String>,
+    /// A name given by hand, instead of the folder.
+    pub tab_name: Option<String>,
     last_exit_code: Option<i32>,
     command_blocks: Vec<CommandBlock>,
     branch_cache: Option<(String, Option<String>)>,
@@ -277,6 +277,7 @@ impl TabView {
             shell_integration_seen: false,
             shell_prompt: false,
             shell_ps: None,
+            tab_name: None,
             running_since: None,
             shell_cwd: cwd,
             last_exit_code: None,
@@ -337,10 +338,12 @@ pub struct Display {
     /// The shell draws its own prompt (Starship or the user's).
     pub shell_prompt: bool,
     /// The user's own prompt as the shell last expanded it.
+    /// A name for the tab on screen, instead of its folder.
+    pub tab_name: Option<String>,
     pub shell_ps: Option<String>,
     /// Tab bar labels, and which of them is on screen.
     tabs: Vec<String>,
-    active_tab: usize,
+    pub active_tab: usize,
     tab_states: Vec<tabs::TabState>,
     tab_notes: Vec<tabs::TabNote>,
     /// A tab is held with the mouse, and follows it to another place.
@@ -489,6 +492,16 @@ pub struct Display {
     pub spots: Vec<(tabs::Area, cards::Spot)>,
     /// The one under the pointer.
     pub hovered_spot: Option<cards::Spot>,
+    /// What can be done with a block, while that list is open.
+    pub block_menu: Option<block_menu::BlockMenu>,
+    /// The search has the keyboard, so the input shows no caret.
+    finding: bool,
+    /// The state swapped in belongs to a tab which is not on screen.
+    pub out_of_sight: bool,
+    /// The tab clicked last, to notice a double click.
+    pub tab_clicked: Option<(usize, std::time::Instant)>,
+    /// Folders the welcome screen offers, for the folder it was asked in.
+    welcome_folders: Option<(String, FoundFolders)>,
     /// Start of the clock which turns spinners.
     epoch: Instant,
     /// Where the caret was drawn last, and when.
@@ -687,6 +700,11 @@ impl Display {
             card_path: None,
             spots: Vec::new(),
             hovered_spot: None,
+            block_menu: None,
+            finding: false,
+            out_of_sight: false,
+            tab_clicked: None,
+            welcome_folders: None,
             epoch: Instant::now(),
             caret_at: None,
             typed_text: String::new(),
@@ -714,6 +732,7 @@ impl Display {
             shell_integration_seen: false,
             shell_prompt: false,
             shell_ps: None,
+            tab_name: None,
             tabs: vec!["~".into()],
             active_tab: 0,
             tab_request: None,
@@ -784,6 +803,7 @@ impl Display {
         swap(&mut self.shell_integration_seen, &mut view.shell_integration_seen);
         swap(&mut self.shell_prompt, &mut view.shell_prompt);
         swap(&mut self.shell_ps, &mut view.shell_ps);
+        swap(&mut self.tab_name, &mut view.tab_name);
         swap(&mut self.running_since, &mut view.running_since);
         swap(&mut self.shell_cwd, &mut view.shell_cwd);
         swap(&mut self.last_exit_code, &mut view.last_exit_code);
@@ -1055,7 +1075,6 @@ impl Display {
         reserve_tabs(&mut new_size, self.tab_layout, self.tab_columns);
 
         // Update number of column/lines in the viewport.
-        let search_active = search_state.history_index.is_some();
         let message_bar_lines = message_buffer.message().map_or(0, |m| m.text(&new_size).len());
         let popup_reserve = 0; // Popup draws over the grid.
         let hidden = self.wants_input_hidden();
@@ -1069,8 +1088,7 @@ impl Display {
             && !hidden
             && !terminal.mode().contains(TermMode::ALT_SCREEN)
             && !terminal.mode().contains(TermMode::VI);
-        let search_lines = SEARCH_ROWS * usize::from(search_active)
-            + if command_visible && !search_active { input_layout(
+        let search_lines = if command_visible { input_layout(
                 self.command_input.prompt_style,
                 0,
                 self.input_lines(&new_size),

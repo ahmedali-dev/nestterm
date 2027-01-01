@@ -58,6 +58,7 @@ pub mod keyboard;
 /// Run a command-palette action. Keyboard Enter and mouse click share this.
 pub fn run_palette_action<T: EventListener, A: ActionContext<T>>(ctx: &mut A, action: &str) {
     let history = std::mem::take(&mut ctx.display().command_input.history_search);
+    ctx.display().command_input.asking = None;
     ctx.display().command_input.palette_open = false;
     ctx.display().command_input.popup_open = false;
     ctx.display().command_input.palette_query.clear();
@@ -72,7 +73,18 @@ pub fn run_palette_action<T: EventListener, A: ActionContext<T>>(ctx: &mut A, ac
         ci.popup.clear();
         return;
     }
+    let tab = action.strip_prefix("Go to tab ").and_then(|rest| rest.split_once(':'));
+    if let Some(number) = tab.and_then(|(number, _)| number.parse::<usize>().ok()) {
+        ctx.display().tab_request = Some(TabRequest::Select(number.saturating_sub(1)));
+        return;
+    }
     match action {
+        "Rename tab" => ctx.rename_tab(),
+        "Open settings file" => {
+            if let Some(dir) = alacritty_terminal::settings::directory() {
+                crate::display::system::open(&dir.join("settings"));
+            }
+        },
         "New tab" => ctx.display().tab_request = Some(TabRequest::New),
         "Settings" => ctx.display().tab_request = Some(TabRequest::Settings),
         "Keyboard shortcuts" => ctx.display().tab_request = Some(TabRequest::Shortcuts),
@@ -103,6 +115,11 @@ pub fn run_palette_action<T: EventListener, A: ActionContext<T>>(ctx: &mut A, ac
         },
         "New window" => Action::CreateNewWindow.execute(ctx),
         "Search output" => Action::SearchForward.execute(ctx),
+        "Go to last failed command" => ctx.go_to_failure(),
+        "Select last block" => {
+            ctx.clear_block_selection();
+            ctx.step_block(true);
+        },
         "Clear history" => Action::ClearHistory.execute(ctx),
         "Forget typed commands" => {
             crate::display::history::clear();
@@ -204,6 +221,17 @@ pub struct Processor<T: EventListener, A: ActionContext<T>> {
 pub trait ActionContext<T: EventListener> {
     fn write_to_pty<B: Into<Cow<'static, [u8]>>>(&self, _data: B) {}
     fn mark_dirty(&mut self) {}
+    /// Select the block before or after the selected one.
+    fn step_block(&mut self, _older: bool) {}
+    /// List what the selected block can do; `false` without one.
+    fn open_block_menu(&mut self) -> bool {
+        false
+    }
+    fn block_action(&mut self, _id: u64, _action: crate::display::BlockAction) {}
+    fn go_to_failure(&mut self) {}
+    fn rename_tab(&mut self) {}
+    fn find_tool(&mut self, _tool: crate::display::FindTool) {}
+    fn answer(&mut self, _ask: crate::display::Ask, _text: &str) {}
     fn size_info(&self) -> SizeInfo;
     fn copy_selection(&mut self, _ty: ClipboardType) {}
     fn start_selection(&mut self, _ty: SelectionType, _point: Point, _side: Side) {}
@@ -1409,13 +1437,10 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
 
     /// Check mouse icon state in relation to the message bar.
     fn message_bar_cursor_state(&self) -> Option<CursorIcon> {
-        // Since search is above the message bar, the button is offset by search's height.
-        let search_height = crate::display::SEARCH_ROWS * usize::from(self.ctx.search_active());
-
         // Calculate Y position of the end of the last terminal line.
         let size = self.ctx.size_info();
         let terminal_end = size.padding_y() as usize
-            + size.cell_height() as usize * (size.screen_lines() + search_height);
+            + size.cell_height() as usize * size.screen_lines();
 
         let mouse = self.ctx.mouse();
         let display_offset = self.ctx.terminal().grid().display_offset();

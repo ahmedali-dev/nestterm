@@ -2,6 +2,32 @@
 
 use super::*;
 
+/// A question answered with one line of text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// A name for the tab on screen.
+    TabName,
+    /// Show only the lines of a block which contain the answer.
+    Filter(u64),
+}
+
+impl Ask {
+    /// Shown while nothing is typed.
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::TabName => "Name of this tab",
+            Self::Filter(_) => "Show only lines with…",
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            Self::TabName => "An empty name shows the folder again",
+            Self::Filter(_) => "Capitals make no difference. “Show all output” brings the rest back",
+        }
+    }
+}
+
 /// Text offered after the caret, or the search for it.
 pub(super) type Ghost = Result<Option<String>, lookup::Pending<Option<String>>>;
 
@@ -39,6 +65,10 @@ pub struct CommandInput {
     pub view_line: usize,
     pub palette_open: bool,
     pub palette_query: String,
+    /// Names of the window's tabs, to go to them from the palette.
+    pub tabs: Vec<String>,
+    /// The palette's line answers a question instead of searching.
+    pub asking: Option<Ask>,
     /// The palette is listing past commands (Ctrl+R).
     pub history_search: bool,
     pub prompt_style: PromptStyle,
@@ -370,6 +400,7 @@ impl CommandInput {
         self.popup_open = false;
         self.palette_open = false;
         self.history_search = false;
+        self.asking = None;
     }
 
     /// Whether Enter takes the highlighted entry instead of running the line.
@@ -761,14 +792,41 @@ impl CommandInput {
         self.refresh_palette();
     }
 
+    /// Ask for one line of text in the palette's place.
+    pub fn ask(&mut self, ask: Ask, text: String) {
+        self.close_popup();
+        self.asking = Some(ask);
+        self.active = true;
+        self.palette_open = true;
+        self.palette_query = text;
+        self.refresh_palette();
+    }
+
     pub fn refresh_palette(&mut self) {
+        if let Some(ask) = self.asking {
+            self.popup = vec![(ask.about().to_string(), "none", String::new())];
+            self.popup_open = true;
+            self.popup_sel = 0;
+            return;
+        }
+        let home = home_dir();
         self.popup = if self.history_search {
             history::search(&self.history, &self.palette_query)
                 .into_iter()
-                .map(|command| (command.clone(), "hist", String::new()))
+                .map(|command| {
+                    let about = history::describe(command, &home.to_string_lossy());
+                    (command.clone(), "hist", about)
+                })
                 .collect()
         } else {
-            find_actions(palette_actions(), &self.palette_query)
+            let mut actions = palette_actions();
+            if self.tabs.len() > 1 {
+                let named = |(i, name): (usize, &String)| {
+                    (format!("Go to tab {}: {name}", i + 1), "tabs", String::new())
+                };
+                actions.extend(self.tabs.iter().enumerate().map(named));
+            }
+            find_actions(actions, &self.palette_query)
         };
         // The list never vanishes, or typing would seem to go nowhere.
         if self.popup.is_empty() {
@@ -854,6 +912,8 @@ impl Default for CommandInput {
             view_line: 0,
             palette_open: false,
             palette_query: String::new(),
+            tabs: Vec::new(),
+            asking: None,
             history_search: false,
             prompt_style: PromptStyle::preferred(),
             block_style: BlockStyle::preferred(),

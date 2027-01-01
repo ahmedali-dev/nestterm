@@ -626,7 +626,9 @@ impl WindowContext {
                 let session = &mut self.background[slot];
                 session.unseen |= mark.starts_with("133;D") && session.view.running().is_some();
                 self.display.swap_view(&mut session.view);
+                self.display.out_of_sight = true;
                 self.display.apply_shell_mark(mark);
+                self.display.out_of_sight = false;
                 self.display.swap_view(&mut session.view);
                 self.request_redraw();
             },
@@ -797,7 +799,10 @@ impl WindowContext {
         let mut labels: Vec<String> = self
             .background
             .iter()
-            .map(|s| s.view.shell_cwd.clone().unwrap_or_else(|| "~".into()))
+            .map(|s| {
+                let name = s.view.tab_name.as_ref().or(s.view.shell_cwd.as_ref());
+                name.cloned().unwrap_or_else(|| "~".into())
+            })
             .collect();
         labels.insert(self.active_tab, "~".into());
         let mut states: Vec<_> = self.background.iter().map(|s| s.view.state()).collect();

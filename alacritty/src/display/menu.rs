@@ -250,7 +250,7 @@ impl Display {
         let (total, selected) = (ci.popup.len(), ci.popup_sel);
         let menu = Popup::palette(&size, scale, total, selected);
         let items = ci.popup[menu.start..menu.start + menu.rows.len()].to_vec();
-        let history = ci.history_search;
+        let (history, asking) = (ci.history_search, ci.asking);
         let query = ci.palette_query.clone();
         let radius = shape::current().px(shape::Field::MenuRadius, scale) + 2. * scale;
         let mut frame = Frame::default();
@@ -275,7 +275,11 @@ impl Display {
                 design::fill(&mut frame.rects, caret, ui.accent, scale);
             }
             if query.is_empty() {
-                let hint = if history { "Search earlier commands" } else { "Search actions, themes and settings" };
+                let hint = match asking {
+                    Some(ask) => ask.hint(),
+                    None if history => "Search earlier commands",
+                    None => "Search actions, themes and settings",
+                };
                 frame.texts.push((design::fit(hint, room), x + 0.4 * cw, y, muted));
             } else {
                 frame.texts.push((shown, x, y, fg));
@@ -331,7 +335,9 @@ impl Display {
         scrollbar(&mut frame, &menu, total, mix(look.menu, fg, 0.28), ch);
         if let Some(strip) = menu.footer {
             let y = strip.y + (strip.height - ch) / 2.;
-            let keys = if history {
+            let keys = if asking.is_some() {
+                "Enter accept   Esc cancel"
+            } else if history {
                 "↑↓ or Ctrl+H/J choose   Enter put in the input   Esc close"
             } else {
                 "↑↓ or Ctrl+H/J choose   Enter run   Esc close"

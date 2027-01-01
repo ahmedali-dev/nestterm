@@ -315,11 +315,15 @@ impl Display {
         }
         self.tab_notes = notes;
         let home = std::env::var("HOME").unwrap_or_default();
-        if let (Some(label), Some(cwd)) = (labels.get_mut(active), &self.shell_cwd) {
-            label.clone_from(cwd);
+        let name = self.tab_name.as_ref().or(self.shell_cwd.as_ref());
+        if let (Some(label), Some(name)) = (labels.get_mut(active), name) {
+            label.clone_from(name);
         }
         for label in &mut labels {
             *label = warp::tilde(label, &home);
+        }
+        if self.command_input.tabs != labels {
+            self.command_input.tabs.clone_from(&labels);
         }
         // The settings tab comes after the shells.
         if self.settings.is_some() {

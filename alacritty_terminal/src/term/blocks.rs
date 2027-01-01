@@ -92,6 +92,8 @@ pub struct BlockSpan {
 #[derive(Debug, Clone)]
 pub(crate) struct Folded {
     rows: Vec<Row<Cell>>,
+    /// Rows in the grid which stand in for them.
+    shown: usize,
     /// The block's whole text, and that of its output, for copying.
     text: String,
     output: String,
@@ -133,7 +135,7 @@ impl<T> Term<T> {
             let Some(start) = (first..screen as i32).find(tagged) else { continue };
             let output = (start + 1..screen as i32).find(|&line| grid[Line(line)].output);
             if let Some(line) = output {
-                replace_rows(grid, screen, (line - first) as usize, 1, folded.rows);
+                replace_rows(grid, screen, (line - first) as usize, folded.shown, folded.rows);
             }
         }
         self.selection = None;
@@ -192,51 +194,175 @@ impl<T: EventListener> Term<T> {
     /// Collapse the output of a finished block to one row, or bring it back.
     /// Returns whether anything changed.
     pub fn toggle_block_fold(&mut self, id: u64) -> bool {
-        if self.mode().contains(TermMode::ALT_SCREEN) {
+        self.unfold(id) || self.put_away(id, |_, count| Some((format!("⋯ {count} lines hidden"), Vec::new())))
+    }
+
+    /// Show only the output lines which contain `text`, in any case. All of the
+    /// output comes back with [`Self::toggle_block_fold`]. Returns how many lines
+    /// match; `None` when the block cannot be filtered.
+    pub fn filter_block(&mut self, id: u64, text: &str) -> Option<usize> {
+        self.unfold(id);
+        let wanted = text.to_lowercase();
+        let mut found = 0;
+        let done = self.put_away(id, |rows, _| {
+            let last = rows.first()?.len().checked_sub(1)?;
+            // A long line takes several rows, which stay together.
+            let wraps = |row: &Row<Cell>| row[Column(last)].flags.contains(Flags::WRAPLINE);
+            let mut kept = Vec::new();
+            let mut lines = 0;
+            for line in rows.split_inclusive(|row| !wraps(row)) {
+                lines += 1;
+                let chars = line.iter().flat_map(|row| (0..=last).map(|col| &row[Column(col)]));
+                let spacer = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
+                let text: String =
+                    chars.filter(|cell| !cell.flags.intersects(spacer)).map(|cell| cell.c).collect();
+                if text.to_lowercase().contains(&wanted) {
+                    found += 1;
+                    kept.extend_from_slice(line);
+                }
+            }
+            Some((format!("⋯ {found} of {lines} lines with “{text}”"), kept))
+        });
+        done.then_some(found)
+    }
+
+    /// Bring back output which was put away.
+    fn unfold(&mut self, id: u64) -> bool {
+        if self.mode().contains(TermMode::ALT_SCREEN) || !self.folded.contains_key(&id) {
             return false;
         }
         let Some((start, Some(next))) = self.block_rows(id) else { return false };
         let Some(output) = self.output_line(start, next) else { return false };
-        let screen = self.screen_lines();
+        let Some(folded) = self.folded.remove(&id) else { return false };
         let at = (output.0 + self.history_size() as i32) as usize;
-        if let Some(folded) = self.folded.remove(&id) {
-            replace_rows(&mut self.grid, screen, at, 1, folded.rows);
-        } else {
-            let Some(end) = self.block_end(output, next) else { return false };
-            let count = (end.0 - output.0 + 1) as usize;
-            if count < 2 {
-                return false;
-            }
-            let text = self.block_text(id).unwrap_or_default();
-            let columns = self.columns();
-            let first_output = output;
-            let output = self.bounds_to_string(
-                crate::index::Point::new(output, Column(0)),
-                crate::index::Point::new(end, Column(columns - 1)),
-            );
-            let rows = (0..count as i32).map(|i| self.grid[first_output + i].clone());
-            let rows: Vec<Row<Cell>> = rows.collect();
-            // One row stands in for the output.
-            let mut note = Row::new(columns);
-            note.output = true;
-            for (i, c) in format!("⋯ {count} lines hidden").chars().enumerate().take(columns) {
-                let cell: &mut Cell = &mut note[Column(i)];
-                cell.c = c;
-                cell.flags.insert(Flags::DIM);
-            }
-            replace_rows(&mut self.grid, screen, at, count, vec![note]);
-            // Forget blocks which have left the history.
-            let first = -(self.history_size() as i32);
-            let grid = &self.grid;
-            self.folded.retain(|id, _| {
-                (first..screen as i32)
-                    .any(|line| grid[Line(line)].block.as_ref().is_some_and(|tag| tag.id == *id))
-            });
-            self.folded.insert(id, Folded { rows, text, output });
-        }
+        let screen = self.screen_lines();
+        replace_rows(&mut self.grid, screen, at, folded.shown, folded.rows);
         self.selection = None;
         self.mark_fully_damaged();
         true
+    }
+
+    /// Replace the output of a finished block by a note and the rows which `keep`
+    /// picks from it.
+    fn put_away(
+        &mut self,
+        id: u64,
+        keep: impl FnOnce(&[Row<Cell>], usize) -> Option<(String, Vec<Row<Cell>>)>,
+    ) -> bool {
+        if self.mode().contains(TermMode::ALT_SCREEN) || self.folded.contains_key(&id) {
+            return false;
+        }
+        let Some((start, Some(next))) = self.block_rows(id) else { return false };
+        let Some(first_output) = self.output_line(start, next) else { return false };
+        let Some(end) = self.block_end(first_output, next) else { return false };
+        let screen = self.screen_lines();
+        let at = (first_output.0 + self.history_size() as i32) as usize;
+        let count = (end.0 - first_output.0 + 1).max(0) as usize;
+        if count < 2 {
+            return false;
+        }
+        let text = self.block_text(id).unwrap_or_default();
+        let columns = self.columns();
+        let output = self.bounds_to_string(
+            crate::index::Point::new(first_output, Column(0)),
+            crate::index::Point::new(end, Column(columns - 1)),
+        );
+        let rows: Vec<Row<Cell>> =
+            (0..count as i32).map(|i| self.grid[first_output + i].clone()).collect();
+        let Some((words, kept)) = keep(&rows, count) else { return false };
+        let mut note = Row::new(columns);
+        note.output = true;
+        for (i, c) in words.chars().enumerate().take(columns) {
+            let cell: &mut Cell = &mut note[Column(i)];
+            cell.c = c;
+            cell.flags.insert(Flags::DIM);
+        }
+        let stand_in: Vec<_> = std::iter::once(note).chain(kept).collect();
+        let shown = stand_in.len();
+        replace_rows(&mut self.grid, screen, at, count, stand_in);
+        // Forget blocks which have left the history.
+        let first = -(self.history_size() as i32);
+        let grid = &self.grid;
+        self.folded.retain(|id, _| {
+            (first..screen as i32)
+                .any(|line| grid[Line(line)].block.as_ref().is_some_and(|tag| tag.id == *id))
+        });
+        self.folded.insert(id, Folded { rows, shown, text, output });
+        self.selection = None;
+        self.mark_fully_damaged();
+        true
+    }
+
+    /// First and last line of a block.
+    pub fn block_lines(&self, id: u64) -> Option<(Line, Line)> {
+        let (start, next) = self.block_rows(id)?;
+        let end = self.block_end(start, next.unwrap_or(Line(self.screen_lines() as i32)))?;
+        Some((start, end))
+    }
+
+    /// Finished blocks, oldest first, with their exit status.
+    fn finished_blocks(&self) -> Vec<(u64, Option<i32>)> {
+        let first = -(self.history_size() as i32);
+        let tags: Vec<_> = (first..self.screen_lines() as i32)
+            .filter_map(|line| self.grid[Line(line)].block.as_ref())
+            .collect();
+        tags.windows(2).map(|pair| (pair[0].id, pair[1].prev_exit)).collect()
+    }
+
+    /// The block before or after `id`; the newest one when there is none yet.
+    pub fn neighbour_block(&self, id: Option<u64>, older: bool) -> Option<u64> {
+        let blocks = self.finished_blocks();
+        let at = id.and_then(|id| blocks.iter().position(|block| block.0 == id));
+        let at = match (at, older) {
+            (Some(at), true) => at.saturating_sub(1),
+            (Some(at), false) => at + 1,
+            (None, _) => blocks.len().checked_sub(1)?,
+        };
+        blocks.get(at).map(|block| block.0)
+    }
+
+    /// The newest block which failed, older than `than` if that is given. A
+    /// command stopped with Ctrl+C has not failed.
+    pub fn failed_block(&self, than: Option<u64>) -> Option<u64> {
+        let blocks = self.finished_blocks();
+        let end = than.and_then(|id| blocks.iter().position(|block| block.0 == id));
+        let failed = |exit: Option<i32>| exit.is_some_and(|code| code != 0 && code != 130);
+        blocks[..end.unwrap_or(blocks.len())]
+            .iter()
+            .rev()
+            .find(|block| failed(block.1))
+            .map(|block| block.0)
+    }
+
+    /// Scroll just enough to bring all of a block into view, or its start.
+    pub fn show_block(&mut self, id: u64) {
+        let Some((start, end)) = self.block_lines(id) else { return };
+        let offset = self.grid.display_offset() as i32;
+        let screen = self.screen_lines() as i32;
+        let (top, bottom) = (start.0 + offset, end.0 + offset);
+        let delta = if top < 0 || bottom - top >= screen {
+            -top
+        } else if bottom >= screen {
+            screen - 1 - bottom
+        } else {
+            return;
+        };
+        self.scroll_display(Scroll::Delta(delta));
+    }
+
+    /// Output of a block, without its command.
+    pub fn block_output(&self, id: u64) -> Option<String> {
+        if let Some(folded) = self.folded.get(&id) {
+            return Some(folded.output.clone());
+        }
+        let (start, next) = self.block_rows(id)?;
+        let next = next.unwrap_or(Line(self.screen_lines() as i32));
+        let output = self.output_line(start, next)?;
+        let end = self.block_end(output, next)?;
+        Some(self.bounds_to_string(
+            crate::index::Point::new(output, Column(0)),
+            crate::index::Point::new(end, Column(self.columns() - 1)),
+        ))
     }
 
     /// First line of the block with this id, and that of the block after it.
@@ -1099,6 +1225,61 @@ mod tests {
             t.resize(TermSize::new(12, lines));
             assert_eq!(all(&t), before, "{lines} lines, resized");
         }
+    }
+
+    #[test]
+    fn filtering_keeps_matching_lines_whole() {
+        let mut t = term(20);
+        t.start_block_with_header(None);
+        feed(&mut t, "one\r\n");
+        t.mark_output();
+        // The long line takes two rows and matches in the second.
+        feed(&mut t, "ok\r\nError: a\r\naaaaaaaaaaaaaaaaaaaaaaan error\r\nok\r\n");
+        t.start_block_with_header(Some(1));
+        feed(&mut t, "two\r\n");
+        t.mark_output();
+        feed(&mut t, "2\r\n");
+        t.start_block_with_header(Some(0));
+        let before = all(&t);
+        let id = t.failed_block(None).unwrap();
+
+        assert_eq!(t.filter_block(id, "ERROR"), Some(2));
+        let shown = all(&t);
+        assert!(shown.contains(&"Error: a".to_string()));
+        assert!(shown.contains(&"⋯ 2 of 4 lines with".to_string()) || shown.iter().any(|l| l.starts_with("⋯ 2 of 4")));
+        assert!(!shown.contains(&"ok".to_string()));
+        assert!(t.block_output(id).unwrap().contains("ok"));
+        // Another filter starts from all of the output again.
+        assert_eq!(t.filter_block(id, "ok"), Some(2));
+        assert!(t.toggle_block_fold(id));
+        assert_eq!(all(&t), before);
+
+        // A narrower window brings all rows back, too.
+        t.filter_block(id, "error");
+        t.resize(TermSize::new(24, 20));
+        assert!(all(&t).contains(&"ok".to_string()));
+    }
+
+    #[test]
+    fn blocks_are_walked_one_by_one() {
+        let mut t = term(20);
+        for (command, before) in [("a", None), ("b", Some(1)), ("c", Some(0)), ("", Some(130))] {
+            t.start_block_with_header(before);
+            if !command.is_empty() {
+                feed(&mut t, &format!("{command}\r\n"));
+                t.mark_output();
+                feed(&mut t, "x\r\n");
+            }
+        }
+        let name = |t: &Term<VoidListener>, id: Option<u64>| id.and_then(|id| t.block_command(id));
+        let c = t.neighbour_block(None, true);
+        assert_eq!(name(&t, c).as_deref(), Some("c"));
+        assert_eq!(t.neighbour_block(c, false), None);
+        let b = t.neighbour_block(c, true);
+        assert_eq!(name(&t, b).as_deref(), Some("b"));
+        // Stopped with Ctrl+C is not failed.
+        assert_eq!(name(&t, t.failed_block(None)).as_deref(), Some("a"));
+        assert_eq!(t.failed_block(t.failed_block(None)), None);
     }
 
     #[test]

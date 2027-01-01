@@ -32,6 +32,12 @@ pub static AUTO_MENU: Switch = Switch::new("auto_menu", true);
 pub static GHOST: Switch = Switch::new("suggestions", true);
 /// Whether names starting with a dot are listed without typing the dot.
 pub static HIDDEN_FILES: Switch = Switch::new("hidden_files", false);
+/// Whether a search in the output tells capitals from small letters.
+pub static FIND_CASE: Switch = Switch::new("find_case", false);
+/// Whether a search in the output takes regular expressions.
+pub static FIND_REGEX: Switch = Switch::new("find_regex", true);
+/// Whether the desktop is told when a long command ends out of sight.
+pub static NOTIFY: Switch = Switch::new("notify", false);
 /// Whether the theme follows the system between light and dark.
 pub static FOLLOW_SYSTEM: Switch = Switch::new("follow_system", false);
 

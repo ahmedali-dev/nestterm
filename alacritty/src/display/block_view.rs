@@ -287,12 +287,27 @@ impl Display {
             block.running = false;
             block.exit_code = exit_code;
             block.duration = Some(block.started.elapsed());
+            if let Some(folder) = &block.cwd {
+                history::ran(folder, &block.command, exit_code.unwrap_or(0));
+            }
             if exit_code.is_none_or(|code| code == 0) {
                 if let Some(folder) = &block.cwd {
                     history::worked(folder, &block.command);
                 }
             }
             self.command_input.plan_next(&block.command, exit_code);
+            // Long commands which end out of sight are worth a word.
+            let long = block.started.elapsed() >= std::time::Duration::from_secs(10);
+            if long && learn::NOTIFY.get() && (self.out_of_sight || !self.window.has_focus()) {
+                let command: String = block.command.chars().take(200).collect();
+                let title = match exit_code {
+                    None | Some(0) => "Finished".to_string(),
+                    Some(design::STOPPED) => "Stopped".to_string(),
+                    Some(code) => format!("Failed with exit {code}"),
+                };
+                system::notify(&title, &command);
+                self.window.set_urgent(true);
+            }
         }
         self.branch_cache = None;
         self.anim.start(anim::Motion::Block);

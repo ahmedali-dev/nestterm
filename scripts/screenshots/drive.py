@@ -68,5 +68,6 @@ for line in open(sys.argv[3]):
     elif op=='size':a,b=map(int,a.split());X.XMoveResizeWindow(d,w,0,0,a,b);sync();time.sleep(1)
     elif op=='sleep':time.sleep(float(a))
     elif op=='move':move(*map(int,a.split()))
+    elif op=='click':b,*at=map(int,a.split());at and move(*at);time.sleep(.15);wheel(b,1)
     elif op=='wheel':b,n=map(int,a.split());wheel(b,n)
 

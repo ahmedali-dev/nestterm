@@ -106,8 +106,8 @@ impl Popup {
         let width = (76. * cw).min(view - 4. * cw).max(20. * cw).floor();
         let top = (size.height() * 0.14).max(2.2 * ch).floor();
         let room = ((size.height() - top - line - strip - 2. * pad - ch) / row).max(1.) as usize;
-        // The list keeps its height while its entries come and go.
-        let slots = PALETTE_ROWS.min(room);
+        // As tall as its entries need; the search line stays where it is.
+        let slots = total.clamp(1, PALETTE_ROWS).min(room);
         let shown = total.min(slots);
         let start = crate::display::popup_start(selected, total, shown.max(1));
         let x = (size.sidebar() + (view - width) / 2.).floor();

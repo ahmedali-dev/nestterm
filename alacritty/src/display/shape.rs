@@ -107,6 +107,18 @@ impl Field {
         value.clamp(min, max)
     }
 
+    /// Where a value is between the smallest and the largest, in thousandths.
+    pub fn place(self, value: u32) -> u32 {
+        let (min, max, ..) = self.range();
+        (self.clamp(value) - min) * 1000 / (max - min)
+    }
+
+    /// The value at such a place.
+    pub fn at_place(self, place: u32) -> u32 {
+        let (min, max, ..) = self.range();
+        min + (place.min(1000) * (max - min) + 500) / 1000
+    }
+
     pub fn stepped(self, value: u32, step: i32) -> u32 {
         let by = self.range().3 as i64 * i64::from(step);
         self.clamp((i64::from(value) + by).max(0) as u32)

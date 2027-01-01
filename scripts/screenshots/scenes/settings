@@ -1,0 +1,12 @@
+key ctrl+shift+comma
+sleep .5
+key tab
+sleep .3
+shot 1
+key tab
+key tab
+sleep .4
+shot 2
+wheel 5 30
+sleep .3
+shot 3

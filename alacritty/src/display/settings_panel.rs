@@ -60,16 +60,18 @@ impl Page {
             ],
             Self::Layout => &[
                 Row::Density,
+                Row::Animations,
                 Row::Tabs,
                 Row::SidebarWidth,
+                Row::Number(Field::TabRadius),
+                Row::Notify,
                 Row::BlockStyle,
-                Row::Animations,
-                Row::Number(Field::Margin),
-                Row::Number(Field::SidePadding),
                 Row::Number(Field::BlockGap),
                 Row::Number(Field::BlockPadding),
                 Row::Number(Field::BlockRadius),
-                Row::Number(Field::TabRadius),
+                Row::Number(Field::Margin),
+                Row::Number(Field::SidePadding),
+                Row::Files,
             ],
             Self::Shortcuts => &[],
         }
@@ -118,6 +120,8 @@ pub enum Row {
     Ghost,
     HiddenFiles,
     FollowSystem,
+    Notify,
+    Files,
     Density,
     Background,
     Strength,
@@ -136,6 +140,8 @@ impl Row {
             Self::Ghost => "Grey suggestions",
             Self::HiddenFiles => "Hidden files",
             Self::FollowSystem => "Match the system",
+            Self::Notify => "Tell me when done",
+            Self::Files => "Open",
             Self::Density => "Density",
             Self::ThemeImport => "Import file",
             Self::Number(field) => field.label(),
@@ -167,6 +173,8 @@ impl Row {
             Self::Ghost => "Right takes them",
             Self::HiddenFiles => "List names starting with a dot",
             Self::FollowSystem => "Light and dark keep their own theme",
+            Self::Notify => "Long commands out of sight",
+            Self::Files => "In your text editor",
             Self::Density => "Sets all the spacing at once",
             Self::ThemeImport => "A Warp .yaml theme",
             Self::Number(field) => field.hint(),
@@ -186,6 +194,32 @@ impl Row {
 }
 
 impl Row {
+    /// The heading it belongs under.
+    pub fn section(self) -> &'static str {
+        match self {
+            Self::FollowSystem | Self::Theme => "Theme",
+            Self::ThemeActions | Self::ThemeName | Self::Colors | Self::ThemeImport => {
+                "Your own themes"
+            },
+            Self::Background | Self::Strength | Self::ImagePath => "Background",
+            Self::InputPosition | Self::InputStyle | Self::Prompt => "Command input",
+            Self::Number(Field::InputPadding | Field::InputRadius) => "Its size",
+            Self::AutoMenu | Self::Ghost => "While typing",
+            Self::ShellHistory | Self::HiddenFiles | Self::AskHelp => "What is suggested",
+            Self::Number(Field::MenuRows | Field::MenuRadius) => "Menus",
+            Self::Density | Self::Animations => "Everything",
+            Self::Tabs | Self::SidebarWidth | Self::Notify | Self::Number(Field::TabRadius) => {
+                "Tabs"
+            },
+            Self::BlockStyle => "Output blocks",
+            Self::Number(Field::BlockGap | Field::BlockPadding | Field::BlockRadius) => {
+                "Output blocks"
+            },
+            Self::Number(Field::Margin | Field::SidePadding) => "Window",
+            Self::Files => "Settings files",
+        }
+    }
+
     /// Whether a value can be typed into this row.
     fn takes_text(self) -> bool {
         matches!(
@@ -202,7 +236,7 @@ impl Row {
     /// Buttons or swatches which the arrows move between.
     fn choices_within(self) -> usize {
         match self {
-            Self::ThemeActions => 2,
+            Self::ThemeActions | Self::Files => 2,
             Self::Colors => crate::display::theme::SLOTS.len(),
             _ => 0,
         }
@@ -221,6 +255,8 @@ pub enum Control {
     Choices { options: Vec<String>, current: usize },
     /// `‹ value ›`.
     Stepper(String),
+    /// The same after a track to drag along; `at` is in thousandths of it.
+    Slider { value: String, at: u32 },
     /// A text field: its value, and what to show while it is empty.
     Field { value: String, placeholder: String },
     /// Buttons which do something rather than hold a value.
@@ -235,6 +271,7 @@ pub enum Hit {
     Row(usize),
     Set(usize, usize),
     Step(usize, i32),
+    Slide(usize),
     Edit(usize),
     Swatch(usize, usize),
     Search,
@@ -271,6 +308,8 @@ pub enum Effect {
     Change(Row, i32),
     /// Take the value at this place among a row's choices.
     Set(Row, usize),
+    /// Take the value at this place of the track, in thousandths.
+    Slide(Row, u32),
     /// Go back to what it was at first.
     Reset(Row),
     /// Use the typed text. The number is the colour it is for.
@@ -296,6 +335,8 @@ pub struct SettingsPanel {
     pub searching: bool,
     /// First row shown.
     pub scroll: usize,
+    /// The row whose track is being dragged along.
+    pub sliding: Option<usize>,
     /// The wheel moved the page away from the chosen row.
     pub wheeled: bool,
 }
@@ -477,6 +518,7 @@ impl SettingsPanel {
             return Effect::None;
         };
         self.message = None;
+        self.sliding = None;
         let rows = self.rows();
         match hit {
             Hit::Search => self.search(self.query.clone()),
@@ -497,6 +539,12 @@ impl SettingsPanel {
                 self.editing = None;
                 return Effect::Change(rows[i], step);
             },
+            Hit::Slide(i) => {
+                self.select(i);
+                self.editing = None;
+                self.sliding = Some(i);
+                return self.slide(layout, x);
+            },
             Hit::Edit(i) => {
                 self.select(i);
                 let initial = match &layout.rows[i].control {
@@ -514,6 +562,16 @@ impl SettingsPanel {
             },
         }
         Effect::None
+    }
+
+    /// Follow the pointer along the track which was pressed.
+    pub fn slide(&self, layout: &Layout, x: f32) -> Effect {
+        let Some(row) = self.sliding.and_then(|i| layout.rows.get(i)) else { return Effect::None };
+        let Some(track) = row.parts.first().filter(|track| track.width > 0.) else {
+            return Effect::None;
+        };
+        let at = ((x - track.x) / track.width).clamp(0., 1.);
+        Effect::Slide(row.row, (at * 1000.).round() as u32)
     }
 
     fn select(&mut self, row: usize) {
@@ -538,6 +596,8 @@ pub struct RowLayout {
     pub control: Control,
     /// Takes the row back to its first value; only when that is another.
     pub reset: Option<Area>,
+    /// The heading above it, and where that starts.
+    pub heading: Option<(&'static str, f32)>,
 }
 
 /// Where everything on the page sits. Drawing and clicks share it.
@@ -571,6 +631,8 @@ pub struct Entry {
     pub control: Control,
     /// It is not what it was at first.
     pub changed: bool,
+    /// The first row of its section has the heading.
+    pub heading: Option<&'static str>,
 }
 
 /// Lines of theme cards shown at once.
@@ -603,6 +665,8 @@ pub fn themes_per_line(column: f32, cw: f32) -> usize {
 
 /// Units a comfortable page has; shorter windows get smaller ones.
 const HEIGHT: f32 = 31.0;
+/// Units a section's heading takes.
+const HEADING: f32 = 1.7;
 /// Units the sample takes.
 const PREVIEW: f32 = 8.4;
 
@@ -661,8 +725,13 @@ impl Layout {
         });
 
         // Whole rows scroll, so that nothing is cut at the edges.
-        let heights: Vec<f32> =
-            entries.iter().map(|entry| row_height(&entry.control, content, cw) * unit).collect();
+        let heights: Vec<f32> = entries
+            .iter()
+            .map(|entry| {
+                let heading = if entry.heading.is_some() { HEADING } else { 0. };
+                (row_height(&entry.control, content, cw) + heading) * unit
+            })
+            .collect();
         let list = y;
         let fits = |first: usize, last: usize| {
             list + heights[first..=last].iter().sum::<f32>() - 0.35 * unit <= bottom
@@ -686,14 +755,27 @@ impl Layout {
         });
 
         let mut rows = Vec::new();
-        for (i, Entry { row, control, changed }) in entries.into_iter().enumerate() {
+        for (i, Entry { row, control, changed, heading }) in entries.into_iter().enumerate() {
             if i < first || (i > first && !fits(first, i)) {
                 // Out of view: it takes no room and no clicks.
                 let nothing = area(0., 0., 0., 0.);
                 let (label, parts) = ((0., 0.), Vec::new());
-                rows.push(RowLayout { row, area: nothing, label, parts, control, reset: None });
+                rows.push(RowLayout {
+                    row,
+                    area: nothing,
+                    label,
+                    parts,
+                    control,
+                    reset: None,
+                    heading: None,
+                });
                 continue;
             }
+            let heading = heading.map(|text| {
+                let at = y + 0.45 * unit;
+                y += HEADING * unit;
+                (text, at)
+            });
             let (row_area, label, parts) = match &control {
                 Control::Themes { names, current, scroll } => {
                     let inner = content - 3. * cw;
@@ -764,6 +846,15 @@ impl Layout {
                             let h = (1.35 * unit).floor();
                             vec![area(right - w, y + (row_area.height - h) / 2., w, h)]
                         },
+                        Control::Slider { .. } => {
+                            let w = (16. * cw).min(room);
+                            let stepper = area(right - w, top, w, h);
+                            // Narrow windows have the arrows only.
+                            let long = if content > 62. * cw { (22. * cw).floor() } else { 0. };
+                            let track = area(stepper.x - long - 1.5 * cw, top, long, h);
+                            let track = if long > 0. { track } else { area(stepper.x, top, 0., h) };
+                            vec![track, stepper]
+                        },
                         Control::Stepper(value) => {
                             let w = ((value.chars().count() + 8) as f32 * cw).min(room);
                             vec![area(right - w, top, w, h)]
@@ -782,7 +873,14 @@ impl Layout {
                     Control::Themes { .. } | Control::Choices { .. } => {
                         hits.push((part, Hit::Set(i, n)))
                     },
-                    Control::Stepper(_) => {
+                    Control::Slider { .. } if n == 0 => {
+                        // Its ends are easier to reach with some room around them.
+                        let wide = area(part.x - cw, part.y, part.width + 2. * cw, part.height);
+                        if part.width > 0. {
+                            hits.push((wide, Hit::Slide(i)));
+                        }
+                    },
+                    Control::Stepper(_) | Control::Slider { .. } => {
                         let arrow = |x| area(x, part.y, 3. * cw, part.height);
                         // The middle of a number can be typed into.
                         if matches!(row, Row::Number(_)) {
@@ -805,7 +903,7 @@ impl Layout {
             });
             hits.extend(reset.map(|area| (area, Hit::Reset(i))));
             y += row_area.height + 0.35 * unit;
-            rows.push(RowLayout { row, area: row_area, label, parts, control, reset });
+            rows.push(RowLayout { row, area: row_area, label, parts, control, reset, heading });
         }
         Self {
             panel,
@@ -848,6 +946,10 @@ pub fn shortcuts() -> Vec<(String, &'static str)> {
         ("Shift+Enter".into(), "New line"),
         ("Wheel / Shift+Wheel".into(), "Scroll the input up / sideways"),
         ("Ctrl+R".into(), "Search earlier commands"),
+        ("Ctrl+Shift+↑ / ↓".into(), "Select a block; Enter lists its actions"),
+        ("Right click".into(), "What a block can do"),
+        (format!("{cmd}+F"), "Find in the output"),
+        ("Double click a tab".into(), "Rename it"),
         ("Ctrl+A".into(), "Select what you typed"),
         ("Ctrl+Right".into(), "Take one suggested word"),
         ("Ctrl+Z / Ctrl+Y".into(), "Undo / redo typing"),
@@ -868,7 +970,7 @@ mod tests {
     }
 
     fn entry(row: Row, control: Control) -> Entry {
-        Entry { row, control, changed: false }
+        Entry { row, control, changed: false, heading: None }
     }
 
     #[test]
@@ -948,6 +1050,29 @@ mod tests {
     }
 
     #[test]
+    fn tracks_are_dragged() {
+        let row = Row::Number(Field::BlockGap);
+        let mut first = entry(row, Control::Slider { value: "18 px".into(), at: 125 });
+        first.heading = Some("Output blocks");
+        let layout = Layout::new(&size(), page_area(), Page::Completion, vec![first], 0, None);
+        let shown = &layout.rows[0];
+        assert!(shown.heading.unwrap().1 < shown.area.y);
+        let track = shown.parts[0];
+        let mut panel = SettingsPanel::default();
+        panel.search("block margin".into());
+        assert_eq!(panel.row(), Some(row));
+        let middle = track.x + track.width / 2.;
+        assert_eq!(panel.click(&layout, middle, track.y + 3.), Effect::Slide(row, 500));
+        // The pointer may leave the track while it is held.
+        assert_eq!(panel.slide(&layout, 5000.), Effect::Slide(row, 1000));
+        panel.sliding = None;
+        assert_eq!(panel.slide(&layout, middle), Effect::None);
+        for value in [0, 18, 77, 144] {
+            assert_eq!(Field::BlockGap.at_place(Field::BlockGap.place(value)), value);
+        }
+    }
+
+    #[test]
     fn numbers_and_colours_are_typed() {
         let mut panel = SettingsPanel::on(Page::Input);
         panel.selected = 4;
@@ -967,7 +1092,7 @@ mod tests {
     #[test]
     fn clicks_pick_pages_and_values() {
         let options = vec!["Top".to_string(), "Side".into()];
-        let mut width = entry(Row::Tabs, Control::Stepper("22 columns".into()));
+        let mut width = entry(Row::Animations, Control::Stepper("22 columns".into()));
         width.changed = true;
         let entries = vec![entry(Row::Density, Control::Choices { options, current: 0 }), width];
         let layout = Layout::new(&size(), page_area(), Page::Layout, entries, 0, None);
@@ -978,10 +1103,10 @@ mod tests {
         assert_eq!(panel.click(&layout, x, y), Effect::Set(Row::Density, 1));
         let stepper = layout.rows[1].parts[0];
         let back = panel.click(&layout, stepper.x + 2., stepper.y + 2.);
-        assert_eq!(back, Effect::Change(Row::Tabs, -1));
+        assert_eq!(back, Effect::Change(Row::Animations, -1));
         assert!(layout.rows[0].reset.is_none());
         let (x, y) = middle(layout.rows[1].reset.unwrap());
-        assert_eq!(panel.click(&layout, x, y), Effect::Reset(Row::Tabs));
+        assert_eq!(panel.click(&layout, x, y), Effect::Reset(Row::Animations));
         let (x, y) = middle(layout.search);
         panel.click(&layout, x, y);
         assert!(panel.searching);

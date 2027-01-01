@@ -25,6 +25,8 @@ pub enum Spot {
     /// Show the start of a block.
     Top(u64),
     Tool(u64, Tool),
+    /// A button of the search bar.
+    Find(super::find_bar::FindTool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +35,8 @@ pub enum Tool {
     Reuse,
     Bookmark,
     Fold,
+    /// The list of everything a block can do.
+    More,
 }
 
 type Label = (String, f32, f32, Rgb);
@@ -131,7 +135,7 @@ impl Display {
 
     /// Where text in a row at `y` has to end to stay clear of the corner button
     /// which brings hidden tabs back.
-    fn clear_of_corner(&self, right: f32, y: f32) -> f32 {
+    pub(super) fn clear_of_corner(&self, right: f32, y: f32) -> f32 {
         if self.tab_layout != TabLayout::Hidden {
             return right;
         }
@@ -187,9 +191,9 @@ impl Display {
             }
             if self.hovered_block == Some(span.id) {
                 let room = ((end - size.padding_x()) / cw) as usize;
-                if room > taken + 14 {
+                if room > taken + 18 {
                     let wide = 3.2 * cw;
-                    let start = end - 4. * wide;
+                    let start = end - 5. * wide;
                     tools = Some((span.clone(), start, y));
                     end = start - cw;
                 }
@@ -241,12 +245,12 @@ impl Display {
         let look = Surfaces::new(bg, fg, ui.accent);
         let wide = 3.2 * cw;
         let done = self.copied_block == Some(span.id);
-        let all = Area { x, y: y - 4. * scale, width: 4. * wide, height: ch + 8. * scale };
+        let all = Area { x, y: y - 4. * scale, width: 5. * wide, height: ch + 8. * scale };
         let mut rects = Vec::new();
         design::outlined(&mut rects, all, look.menu, look.edge, 7. * scale, scale);
         let mut name = None;
         let folds = span.folded.is_some() || (span.exit.is_some() && span.end - span.start > 1);
-        for (i, tool) in [Tool::Copy, Tool::Reuse, Tool::Bookmark, Tool::Fold].into_iter().enumerate() {
+        for (i, tool) in [Tool::Copy, Tool::Reuse, Tool::Bookmark, Tool::Fold, Tool::More].into_iter().enumerate() {
             let area = Area { x: x + i as f32 * wide, width: wide, ..all };
             let spot = Spot::Tool(span.id, tool);
             let over = self.hovered_spot.as_ref() == Some(&spot);
@@ -270,6 +274,7 @@ impl Display {
                 Tool::Bookmark => (icons::Icon::Bookmark, "Bookmark"),
                 Tool::Fold if span.folded.is_some() => (icons::Icon::Show, "Show output"),
                 Tool::Fold => (icons::Icon::Hide, "Hide output"),
+                Tool::More => (icons::Icon::More, "More"),
             };
             let color = match tool {
                 Tool::Copy if done => ui.success,
@@ -420,73 +425,6 @@ impl Display {
         }
     }
 
-    /// The search field, in the place of the command input.
-    pub(super) fn draw_search_bar(
-        &mut self,
-        label: &str,
-        text: &str,
-        found: bool,
-        position: &str,
-        typing: bool,
-    ) {
-        let size = self.size_info;
-        let metrics = self.glyph_cache.font_metrics();
-        let scale = self.window.scale_factor as f32;
-        let (cw, ch) = (size.cell_width(), size.cell_height());
-        let bg = self.colors[NamedColor::Background];
-        let fg = self.colors[NamedColor::Foreground];
-        let ui = self.ui();
-        let look = Surfaces::new(bg, fg, ui.accent);
-        let margin = shape::current().px(shape::Field::Margin, scale);
-        let top = size.padding_y() + (size.screen_lines() as f32 + 0.3) * ch;
-        let x = size.sidebar() + margin;
-        let area = Area {
-            x,
-            y: top,
-            width: size.width() - x - margin,
-            height: (size.height() - margin - top).max(ch),
-        };
-        let missing = !text.is_empty() && !found;
-        let hue = if missing { ui.error } else { ui.accent };
-        let radius = shape::current().px(shape::Field::InputRadius, scale).min(area.height / 2.);
-        let mut rects = Vec::new();
-        design::outlined(&mut rects, area, look.menu, mix(bg, hue, 0.6), radius, scale);
-        let y = (area.y + (area.height - ch) / 2.).floor();
-        let side = (0.8 * ch).floor();
-        let left = size.padding_x();
-        icons::draw(
-            &mut rects,
-            icons::Icon::Search,
-            (left, area.y + (area.height - side) / 2., side),
-            hue,
-            look.menu,
-        );
-
-        // The state at the right gives way to the text.
-        let start = left + 2.6 * cw;
-        let right = size.padding_x() + size.columns() as f32 * cw;
-        let note = if missing { "No matches" } else { position };
-        let note_x = right - design::width(note) as f32 * cw;
-        let noted = note_x - start > 24. * cw;
-        let end = if noted { note_x - 2. * cw } else { right };
-        let room = ((end - start) / cw - 1.).max(1.) as usize;
-        let shown = design::fit_end(text, room);
-        if typing {
-            let caret = (2. * scale).max(2.).floor();
-            let at = start + design::width(&shown) as f32 * cw;
-            rects.push(RenderRect::rounded(at, y + scale, caret, ch - 2. * scale, hue, 1., caret / 2.));
-        }
-        self.renderer.draw_rects(&size, &metrics, rects);
-        if text.is_empty() {
-            self.draw_text_at(&design::fit(label, room), start + 0.6 * cw, y, ui.muted);
-        }
-        self.draw_text_at(&shown, start, y, fg);
-        if noted {
-            self.draw_text_at(note, note_x, y, if missing { ui.error } else { ui.muted });
-        }
-        self.renderer.resize(&self.size_info);
-    }
-
     /// Greeting around the centred input, and ways to carry on.
     pub(super) fn draw_welcome(&mut self, input_top: f32, input_bottom: f32) {
         let size = self.size_info;
@@ -519,11 +457,29 @@ impl Display {
         // Folders and commands used lately, side by side where they fit.
         let home = std::env::var("HOME").unwrap_or_default();
         let here = self.shell_cwd.clone().unwrap_or_default();
-        let folders: Vec<(String, String)> = sources::visited()
+        // Whether they are still there is asked once, away from drawing.
+        if self.welcome_folders.as_ref().is_none_or(|(asked, _)| *asked != here) {
+            let (asked, visited) = (here.clone(), sources::visited());
+            let found = super::lookup::away(move || {
+                let there = |dir: &String| *dir != asked && std::path::Path::new(dir).is_dir();
+                visited.into_iter().rev().filter(there).take(3).collect()
+            });
+            self.welcome_folders = Some((here, found));
+        }
+        let found = self.welcome_folders.as_mut().map(|(_, found)| found);
+        let found: Vec<String> = match found {
+            Some(Ok(found)) => found.clone(),
+            Some(late @ Err(_)) => {
+                let answer = late.as_ref().err().and_then(|pending| pending.poll());
+                if let Some(answer) = &answer {
+                    *late = Ok(answer.clone());
+                }
+                answer.unwrap_or_default()
+            },
+            None => Vec::new(),
+        };
+        let folders: Vec<(String, String)> = found
             .iter()
-            .rev()
-            .filter(|dir| **dir != here && std::path::Path::new(dir).is_dir())
-            .take(3)
             .map(|dir| {
                 let shown = warp::tilde(dir, &home);
                 let command = format!("cd {}", super::paths::escape(&shown, None));

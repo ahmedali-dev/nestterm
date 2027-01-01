@@ -85,7 +85,8 @@ pub fn clear() {
         log::warn!("Could not clear history: {err}");
     }
     with_places(Vec::clear);
-    if let Some(path) = places_path().filter(|path| path.exists()) {
+    with_runs(Runs::clear);
+    for path in [places_path(), runs_path()].into_iter().flatten().filter(|path| path.exists()) {
         _ = fs::remove_file(path);
     }
 }
@@ -127,6 +128,101 @@ fn with_places<T>(f: impl FnOnce(&mut Vec<(String, String)>) -> T) -> T {
         }
         found
     }))
+}
+
+/// The latest run of a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Run {
+    /// Seconds since 1970.
+    when: u64,
+    exit: i32,
+    folder: String,
+}
+
+type Runs = std::collections::HashMap<String, Run>;
+static RUNS: std::sync::Mutex<Option<Runs>> = std::sync::Mutex::new(None);
+const MAX_RUNS: usize = 3000;
+
+fn runs_path() -> Option<std::path::PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    alacritty_terminal::settings::directory().map(|dir| dir.join("runs"))
+}
+
+fn parse_runs(text: &str) -> Runs {
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(4, '\t');
+            let (when, exit) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+            let folder = parts.next()?.to_string();
+            Some((decode(parts.next()?), Run { when, exit, folder }))
+        })
+        .collect()
+}
+
+fn run_line(command: &str, run: &Run) -> String {
+    format!("{}\t{}\t{}\t{}", run.when, run.exit, run.folder, encode(command))
+}
+
+fn with_runs<T>(f: impl FnOnce(&mut Runs) -> T) -> T {
+    let mut runs = RUNS.lock().unwrap_or_else(|e| e.into_inner());
+    f(runs.get_or_insert_with(|| {
+        let Some(path) = runs_path() else { return Runs::new() };
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        let mut found = parse_runs(&text);
+        // The file only grows while running, so it is cut here.
+        if text.lines().count() > 2 * MAX_RUNS {
+            let mut kept: Vec<_> = found.into_iter().collect();
+            kept.sort_by_key(|(_, run)| std::cmp::Reverse(run.when));
+            kept.truncate(MAX_RUNS);
+            if let Ok(mut file) = open(&path, false) {
+                let lines: Vec<String> = kept.iter().map(|(c, run)| run_line(c, run)).collect();
+                _ = file.write_all((lines.join("\n") + "\n").as_bytes());
+            }
+            found = kept.into_iter().collect();
+        }
+        found
+    }))
+}
+
+fn now() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |since| since.as_secs())
+}
+
+/// Remember where and when a command ran, and how it went.
+pub fn ran(folder: &str, command: &str, exit: i32) {
+    if folder.contains(['\t', '\n']) || command.starts_with(' ') || command.trim().is_empty() {
+        return;
+    }
+    let run = Run { when: now(), exit, folder: folder.to_string() };
+    if let Some(Ok(mut file)) = runs_path().map(|path| open(&path, true)) {
+        _ = writeln!(file, "{}", run_line(command, &run));
+    }
+    with_runs(|runs| runs.insert(command.to_string(), run));
+}
+
+/// Where a command last ran, how it went and how long ago.
+pub fn describe(command: &str, home: &str) -> String {
+    let Some(run) = with_runs(|runs| runs.get(command).cloned()) else { return String::new() };
+    describe_run(&run, home, now())
+}
+
+fn describe_run(run: &Run, home: &str, now: u64) -> String {
+    let ago = match now.saturating_sub(run.when) {
+        0..=59 => "now".to_string(),
+        s @ 60..=3599 => format!("{} min ago", s / 60),
+        s @ 3600..=86_399 => format!("{} h ago", s / 3600),
+        s @ 86_400..=172_799 => format!("{} day ago", s / 86_400),
+        s => format!("{} days ago", s / 86_400),
+    };
+    let failed = match run.exit {
+        0 => String::new(),
+        super::design::STOPPED => "stopped · ".into(),
+        code => format!("exit {code} · "),
+    };
+    format!("{failed}{} · {ago}", super::warp::tilde(&run.folder, home))
 }
 
 /// Remember that `command` was of use in `folder`.
@@ -187,6 +283,18 @@ pub fn search<'a>(history: &'a [String], query: &str) -> Vec<&'a String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_about_the_last_run() {
+        let run = Run { when: 1000, exit: 0, folder: "/home/me/app".into() };
+        let line = run_line("echo a\nb", &run);
+        assert_eq!(parse_runs(&line).get("echo a\nb"), Some(&run));
+        assert!(parse_runs("junk\n1\t2\n").is_empty());
+        assert_eq!(describe_run(&run, "/home/me", 1030), "~/app · now");
+        assert_eq!(describe_run(&run, "/home/me", 1000 + 7200), "~/app · 2 h ago");
+        let failed = Run { exit: 2, ..run };
+        assert_eq!(describe_run(&failed, "/x", 1000 + 86_400), "exit 2 · /home/me/app · 1 day ago");
+    }
 
     #[test]
     fn learns_what_follows() {

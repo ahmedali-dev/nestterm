@@ -201,7 +201,9 @@ pub fn palette_actions() -> Vec<(String, &'static str, String)> {
     actions.extend([
         ("New tab".to_string(), "action", "Open a new tab".to_string()),
         ("Close tab".to_string(), "action", "Close this tab".to_string()),
+        ("Rename tab".to_string(), "tabs", "Or double click it".to_string()),
         ("Settings".to_string(), "action", "Open the settings panel".to_string()),
+        ("Open settings file".to_string(), "action", "In your text editor".to_string()),
         ("Keyboard shortcuts".to_string(), "action", "See every shortcut".to_string()),
         ("Input: Center or bottom".to_string(), "action", "Move the command input".to_string()),
         ("Tabs: Top".to_string(), "tabs", "Tabs across the top".to_string()),
@@ -215,6 +217,8 @@ pub fn palette_actions() -> Vec<(String, &'static str, String)> {
         ("Background: None".to_string(), "image", "Remove the image".to_string()),
         ("New window".to_string(), "action", "Open a new window".to_string()),
         ("Search output".to_string(), "action", "Find in terminal output".to_string()),
+        ("Go to last failed command".to_string(), "blocks", "Again for the one before".to_string()),
+        ("Select last block".to_string(), "blocks", "Then Enter lists what it can do".to_string()),
         ("Clear history".to_string(), "action", "Clear scrollback".to_string()),
         ("Forget typed commands".to_string(), "action", "Empty the saved history".to_string()),
         ("Search history".to_string(), "action", "Find an earlier command".to_string()),
@@ -262,6 +266,8 @@ pub(super) fn palette_shortcut(action: &str) -> Option<String> {
         "Input: Center or bottom" => "J",
         "Toggle command input" => "I",
         "Search history" => return Some("Ctrl+R".into()),
+        "Search output" => "F",
+        "Select last block" => "↑",
         _ => return None,
     };
     Some(format!("{cmd}{key}"))

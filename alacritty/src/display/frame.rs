@@ -230,50 +230,33 @@ impl Display {
         }
 
         // Handle IME positioning and search bar rendering.
-        let ime_position = match search_state.regex() {
-            Some(regex) => {
-                let search_label = match search_state.direction() {
-                    Direction::Right => FORWARD_SEARCH_LABEL,
-                    Direction::Left => BACKWARD_SEARCH_LABEL,
-                };
-
-                // How far back the match is, where there is anything above.
-                let position = match display_offset {
-                    0 => String::new(),
-                    1 => "1 line up".into(),
-                    lines => format!("{lines} lines up"),
-                };
-                let regex = regex.clone();
-                let found = search_state.focused_match().is_some();
-                let typing = self.ime.preedit().is_none();
-                self.draw_search_bar(search_label, &regex, found, &position, typing);
-
-                let columns = size_info.columns().saturating_sub(1);
-                let column = Column((design::width(&regex) + 2).min(columns));
-                Some(Point::new(size_info.screen_lines(), column))
-            },
-            None => {
-                let shown =
-                    self.command_input.active && !self.input_hidden && !alt_screen && !vi_mode;
-                let command_ime_point = shown.then(|| {
-                    let empty = block_spans.is_empty() && blank_screen;
-                    self.draw_command_input(empty, foreground_color, background_color, &mut rects)
-                });
-                if command_ime_point.is_some() {
-                    // Back to the whole window after a centred input.
-                    let (columns, lines) = self.input_inset;
-                    command_ime_point.map(|point| {
-                        Point::new(point.line.saturating_sub(lines), point.column + columns)
-                    })
-                } else {
-                    let num_lines = self.size_info.screen_lines();
-                    match vi_cursor_viewport_point {
-                        None => term::point_to_viewport(display_offset, cursor_point)
-                            .filter(|point| point.line < num_lines),
-                        point => point,
-                    }
+        self.finding = searching;
+        let ime_position = {
+            let shown =
+                self.command_input.active && !self.input_hidden && !alt_screen && !vi_mode;
+            let command_ime_point = shown.then(|| {
+                let empty = block_spans.is_empty() && blank_screen;
+                self.draw_command_input(empty, foreground_color, background_color, &mut rects)
+            });
+            if command_ime_point.is_some() {
+                // Back to the whole window after a centred input.
+                let (columns, lines) = self.input_inset;
+                command_ime_point.map(|point| {
+                    Point::new(point.line.saturating_sub(lines), point.column + columns)
+                })
+            } else {
+                let num_lines = self.size_info.screen_lines();
+                match vi_cursor_viewport_point {
+                    None => term::point_to_viewport(display_offset, cursor_point)
+                        .filter(|point| point.line < num_lines),
+                    point => point,
                 }
-            },
+            }
+        };
+
+        let ime_position = match search_state.regex() {
+            Some(text) => Some(self.find_caret(text)),
+            None => ime_position,
         };
 
         // Handle IME.
@@ -289,8 +272,8 @@ impl Display {
             }
         }
 
-        let below = SEARCH_ROWS * usize::from(search_state.regex().is_some());
-        self.draw_message(message_buffer, config, below, rects);
+        self.draw_message(message_buffer, config, rects);
+        self.draw_find_bar(search_state, self.ime.preedit().is_none());
 
         if self.settings_active() {
             self.draw_settings();
@@ -299,6 +282,7 @@ impl Display {
         self.draw_menu_leaving();
         self.draw_palette();
         self.draw_shell_menu();
+        self.draw_block_menu();
         self.draw_close_prompt();
 
         self.draw_render_timer(config);
@@ -344,8 +328,6 @@ impl Display {
         &mut self,
         message_buffer: &MessageBuffer,
         config: &UiConfig,
-        // Rows of the search bar above it.
-        search_offset: usize,
         mut rects: Vec<RenderRect>,
     ) {
         let size_info = self.size_info;
@@ -354,7 +336,7 @@ impl Display {
             let text = message.text(&size_info);
 
             // Create a new rectangle for the background.
-            let start_line = size_info.screen_lines() + search_offset;
+            let start_line = size_info.screen_lines();
             let y = size_info.cell_height().mul_add(start_line as f32, size_info.padding_y());
 
             let bg = match message.ty() {

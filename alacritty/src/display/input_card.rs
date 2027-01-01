@@ -432,7 +432,7 @@ impl Display {
             };
             self.draw_classic_input(base_line, place, running, (popup_n, &layout), card, colors)
         };
-        if !self.cursor_hidden && self.caret_in_view && !running {
+        if !self.cursor_hidden && self.caret_in_view && !running && !self.finding {
             let color = self.ui().accent;
             rects.push(self.caret(point, &size_info, color));
         }

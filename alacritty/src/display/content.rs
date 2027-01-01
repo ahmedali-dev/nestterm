@@ -44,7 +44,15 @@ impl<'a> RenderableContent<'a> {
         term: &'a Term<T>,
         search_state: &'a mut SearchState,
     ) -> Self {
-        let search = search_state.dfas().map(|dfas| HintMatches::visible_regex_matches(term, dfas));
+        let scope = search_state.scope.and_then(|id| term.block_lines(id));
+        let search = search_state.dfas().map(|dfas| {
+            let mut found = HintMatches::visible_regex_matches(term, dfas);
+            if let Some((first, last)) = scope {
+                let inside = |m: &Match| m.start().line >= first && m.end().line <= last;
+                found.matches.to_mut().retain(inside);
+            }
+            found
+        });
         let focused_match = search_state.focused_match();
         let terminal_content = term.renderable_content();
 

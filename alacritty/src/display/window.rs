@@ -364,6 +364,10 @@ impl Window {
         self.window.request_user_attention(attention);
     }
 
+    pub fn has_focus(&self) -> bool {
+        self.window.has_focus()
+    }
+
     pub fn id(&self) -> WindowId {
         self.window.id()
     }
