@@ -85,6 +85,10 @@ for line in open(sys.argv[3]):
     elif op=='sleep':time.sleep(float(a))
     elif op=='move':move(*map(int,a.split()))
     elif op=='click':b,*at=map(int,a.split());at and move(*at);time.sleep(.15);wheel(b,1)
+    elif op=='drag':
+        a,b,x,y=map(int,a.split());move(a,b);time.sleep(.2);T.XTestFakeButtonEvent(d,1,1,0);sync()
+        for i in range(1,9):time.sleep(.05);move(a+(x-a)*i//8,b+(y-b)*i//8)
+        T.XTestFakeButtonEvent(d,1,0,0);sync()
     elif op=='again':again()
     elif op=='wheel':b,n=map(int,a.split());wheel(b,n)
 

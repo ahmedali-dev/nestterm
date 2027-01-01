@@ -70,6 +70,7 @@ pub mod history;
 pub mod icons;
 pub mod cards;
 mod menu;
+pub mod panes;
 pub mod settings_panel;
 pub mod shape;
 pub mod tabs;
@@ -231,6 +232,71 @@ impl BlockStyle {
 
     pub fn name(self) -> &'static str {
         Self::NAMES.iter().find(|(_, style)| *style == self).map_or("flat", |s| s.0)
+    }
+}
+
+/// The shell's own prompt as laid out for a width.
+type PromptCache = std::cell::RefCell<Option<(String, usize, std::rc::Rc<shell_prompt::Prompt>)>>;
+
+/// What the display keeps about one terminal's place on screen.
+pub struct PaneState {
+    pub size_info: SizeInfo,
+    pub part: Option<panes::Part>,
+    input_hidden: bool,
+    last_alt_screen: bool,
+    last_vi_mode: bool,
+    command_footer_lines: usize,
+    input_inset: (usize, usize),
+    input_card: Option<tabs::Area>,
+    card_path: Option<([f32; 2], f32)>,
+    selected_block: Option<u64>,
+    hovered_block: Option<u64>,
+    hovered_spot: Option<cards::Spot>,
+    highlighted_hint: Option<HintMatch>,
+    vi_highlighted_hint: Option<HintMatch>,
+    block_menu: Option<block_menu::BlockMenu>,
+    popup_menu: Option<popup::Popup>,
+    spots: Vec<(tabs::Area, cards::Spot)>,
+    last_took: Option<u64>,
+    welcome_shown: bool,
+    focused: bool,
+    caret_at: Option<(f32, f32, Instant)>,
+    typed_text: String,
+    typed_new: Vec<(usize, usize, Instant)>,
+    ghost_line: String,
+    prompt_cache: PromptCache,
+}
+
+impl PaneState {
+    /// For a terminal which was just started with this size.
+    pub fn new(size_info: SizeInfo) -> Self {
+        Self {
+            size_info,
+            part: None,
+            input_hidden: false,
+            last_alt_screen: false,
+            last_vi_mode: false,
+            command_footer_lines: 0,
+            input_inset: (0, 0),
+            input_card: None,
+            card_path: None,
+            selected_block: None,
+            hovered_block: None,
+            hovered_spot: None,
+            highlighted_hint: None,
+            vi_highlighted_hint: None,
+            block_menu: None,
+            popup_menu: None,
+            spots: Vec::new(),
+            last_took: None,
+            welcome_shown: false,
+            focused: false,
+            caret_at: None,
+            typed_text: String::new(),
+            typed_new: Vec::new(),
+            ghost_line: String::new(),
+            prompt_cache: Default::default(),
+        }
     }
 }
 
@@ -404,13 +470,21 @@ pub struct Display {
     input_inset: (usize, usize),
     last_alt_screen: bool,
     /// The shell's own prompt as laid out for a width.
-    prompt_cache: std::cell::RefCell<Option<(String, usize, std::rc::Rc<shell_prompt::Prompt>)>>,
+    prompt_cache: PromptCache,
     /// The pointer is on the button which hides or shows the tabs.
     hovered_corner: bool,
     last_vi_mode: bool,
     pub window: Window,
 
+    /// The grid of the terminal on screen: that of the pane in use, if there
+    /// are several. Its edges are in window pixels.
     pub size_info: SizeInfo,
+    /// The same for the whole window, as if it had no panes.
+    pub whole: SizeInfo,
+    /// The part of the window, without the tabs, which the pane in use has.
+    pub pane: Option<panes::Part>,
+    /// Lines between panes.
+    pub dividers: Vec<tabs::Area>,
 
     /// Hint highlighted by the mouse.
     pub highlighted_hint: Option<HintMatch>,
@@ -716,6 +790,9 @@ impl Display {
             glyph_cache,
             hint_state,
             size_info,
+            whole: size_info,
+            pane: None,
+            dividers: Vec::new(),
             font_size,
             window,
             pending_renderer_update: Default::default(),
@@ -812,6 +889,43 @@ impl Display {
         swap(&mut self.branch_cache, &mut view.branch_cache);
     }
 
+    /// Exchange what belongs to one terminal's place on screen.
+    pub fn swap_pane(&mut self, pane: &mut PaneState) {
+        use std::mem::swap;
+        swap(&mut self.size_info, &mut pane.size_info);
+        swap(&mut self.pane, &mut pane.part);
+        swap(&mut self.input_hidden, &mut pane.input_hidden);
+        swap(&mut self.last_alt_screen, &mut pane.last_alt_screen);
+        swap(&mut self.last_vi_mode, &mut pane.last_vi_mode);
+        swap(&mut self.command_footer_lines, &mut pane.command_footer_lines);
+        swap(&mut self.input_inset, &mut pane.input_inset);
+        swap(&mut self.input_card, &mut pane.input_card);
+        swap(&mut self.card_path, &mut pane.card_path);
+        swap(&mut self.selected_block, &mut pane.selected_block);
+        swap(&mut self.hovered_block, &mut pane.hovered_block);
+        swap(&mut self.hovered_spot, &mut pane.hovered_spot);
+        swap(&mut self.highlighted_hint, &mut pane.highlighted_hint);
+        swap(&mut self.vi_highlighted_hint, &mut pane.vi_highlighted_hint);
+        swap(&mut self.block_menu, &mut pane.block_menu);
+        swap(&mut self.popup_menu, &mut pane.popup_menu);
+        swap(&mut self.spots, &mut pane.spots);
+        swap(&mut self.last_took, &mut pane.last_took);
+        swap(&mut self.welcome_shown, &mut pane.welcome_shown);
+        swap(&mut self.focused, &mut pane.focused);
+        swap(&mut self.caret_at, &mut pane.caret_at);
+        swap(&mut self.typed_text, &mut pane.typed_text);
+        swap(&mut self.typed_new, &mut pane.typed_new);
+        swap(&mut self.ghost_line, &mut pane.ghost_line);
+        swap(&mut self.prompt_cache, &mut pane.prompt_cache);
+    }
+
+    /// The damage of one terminal says nothing about another.
+    pub fn forget_damage(&mut self) {
+        let size = self.size_info;
+        self.damage_tracker.resize(size.screen_lines(), size.columns());
+        self.damage_tracker.next_frame().mark_fully_damaged();
+    }
+
     /// Follow the shell's integration marks.
     pub fn apply_shell_mark(&mut self, mark: &str) {
         if let Some(url) = mark.strip_prefix("7;file://") {
@@ -900,8 +1014,8 @@ impl Display {
         turning.then(|| std::time::Duration::from_millis(every))
     }
 
-    fn resize_next_frame(&mut self) {
-        let size = self.size_info;
+    pub fn resize_next_frame(&mut self) {
+        let size = self.whole;
         self.pending_update
             .set_dimensions(PhysicalSize::new(size.width() as u32, size.height() as u32));
     }
@@ -986,7 +1100,7 @@ impl Display {
                 if matches!(self.raw_window_handle, RawWindowHandle::Wayland(_))
                     && !self.damage_tracker.debug =>
             {
-                let damage = self.damage_tracker.shape_frame_damage(self.size_info.into());
+                let damage = self.damage_tracker.shape_frame_damage(self.whole.into());
                 surface.swap_buffers_with_damage(context, &damage)
             },
             (surface, context) => surface.swap_buffers(context),
@@ -1035,7 +1149,7 @@ impl Display {
         let pending_update = mem::take(&mut self.pending_update);
 
         let (mut cell_width, mut cell_height) =
-            (self.size_info.cell_width(), self.size_info.cell_height());
+            (self.whole.cell_width(), self.whole.cell_height());
 
         if pending_update.font().is_some() || pending_update.cursor_dirty() {
             let renderer_update = self.pending_renderer_update.get_or_insert(Default::default());
@@ -1055,7 +1169,7 @@ impl Display {
             self.damage_tracker.frame().mark_fully_damaged();
         }
 
-        let (mut width, mut height) = (self.size_info.width(), self.size_info.height());
+        let (mut width, mut height) = (self.whole.width(), self.whole.height());
         if let Some(dimensions) = pending_update.dimensions() {
             width = dimensions.width as f32;
             height = dimensions.height as f32;
@@ -1064,7 +1178,7 @@ impl Display {
         apply_block_spacing(cell_height, self.window.scale_factor as f32);
         let padding = grid_padding(config, self.window.scale_factor as f32);
 
-        let mut new_size = SizeInfo::for_window(
+        let mut whole = SizeInfo::for_window(
             width,
             height,
             cell_width,
@@ -1073,7 +1187,57 @@ impl Display {
             padding.1,
             config.window.dynamic_padding,
         );
-        reserve_tabs(&mut new_size, self.tab_layout, self.tab_columns);
+        reserve_tabs(&mut whole, self.tab_layout, self.tab_columns);
+        if whole != self.whole {
+            let renderer_update = self.pending_renderer_update.get_or_insert(Default::default());
+            renderer_update.resize = true;
+        }
+        self.whole = whole;
+
+        // Update resize increments.
+        if config.window.resize_increments {
+            self.window.set_resize_increments(PhysicalSize::new(cell_width, cell_height));
+        }
+
+        self.fit_pane(terminal, pty_resize_handle, message_buffer, search_state, config);
+    }
+
+    /// Window pixels of a part of the room which panes share.
+    pub fn part_area(&self, part: panes::Part) -> tabs::Area {
+        let size = &self.whole;
+        let (left, top) = (size.sidebar(), size.top());
+        let (width, height) = (size.width() - left, size.height() - top);
+        let x = (left + part.x * width).round();
+        let y = (top + part.y * height).round();
+        let right = (left + (part.x + part.width) * width).round();
+        let bottom = (top + (part.y + part.height) * height).round();
+        tabs::Area { x, y, width: right - x, height: bottom - y }
+    }
+
+    /// Give the terminal the size of its pane, less what the input needs.
+    pub fn fit_pane<T: EventListener>(
+        &mut self,
+        terminal: &mut Term<T>,
+        pty_resize_handle: &mut dyn OnResize,
+        message_buffer: &MessageBuffer,
+        search_state: &mut SearchState,
+        config: &UiConfig,
+    ) {
+        let mut new_size = self.whole;
+        if let Some(part) = self.pane {
+            let area = self.part_area(part);
+            let padding = grid_padding(config, self.window.scale_factor as f32);
+            new_size = SizeInfo::for_window(
+                area.width,
+                area.height,
+                self.whole.cell_width(),
+                self.whole.cell_height(),
+                padding.0,
+                padding.1,
+                config.window.dynamic_padding,
+            )
+            .placed(area.x, area.y, self.whole.height() - area.y - area.height);
+        }
 
         // Update number of column/lines in the viewport.
         let message_bar_lines = message_buffer.message().map_or(0, |m| m.text(&new_size).len());
@@ -1097,11 +1261,6 @@ impl Display {
             )
             .rows + popup_reserve } else { 0 };
         new_size.reserve_lines(message_bar_lines + search_lines);
-
-        // Update resize increments.
-        if config.window.resize_increments {
-            self.window.set_resize_increments(PhysicalSize::new(cell_width, cell_height));
-        }
 
         // Resize when terminal when its dimensions have changed.
         if self.size_info.screen_lines() != new_size.screen_lines
@@ -1142,8 +1301,8 @@ impl Display {
 
         // Resize renderer.
         if renderer_update.resize {
-            let width = NonZeroU32::new(self.size_info.width() as u32).unwrap();
-            let height = NonZeroU32::new(self.size_info.height() as u32).unwrap();
+            let width = NonZeroU32::new(self.whole.width() as u32).unwrap();
+            let height = NonZeroU32::new(self.whole.height() as u32).unwrap();
             self.surface.resize(&self.context, width, height);
         }
 

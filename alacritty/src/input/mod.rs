@@ -85,6 +85,10 @@ pub fn run_palette_action<T: EventListener, A: ActionContext<T>>(ctx: &mut A, ac
                 crate::display::system::open(&dir.join("settings"));
             }
         },
+        "Split right" => ctx.display().tab_request = Some(TabRequest::Split(false)),
+        "Split down" => ctx.display().tab_request = Some(TabRequest::Split(true)),
+        "Zoom pane" => ctx.display().tab_request = Some(TabRequest::Zoom),
+        "Close pane" => ctx.display().tab_request = Some(TabRequest::ClosePane),
         "New tab" => ctx.display().tab_request = Some(TabRequest::New),
         "Settings" => ctx.display().tab_request = Some(TabRequest::Settings),
         "Keyboard shortcuts" => ctx.display().tab_request = Some(TabRequest::Shortcuts),
@@ -655,8 +659,9 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
         let display_offset = self.ctx.terminal().grid().display_offset();
         let old_point = self.ctx.mouse().point(&size_info, display_offset);
 
-        let x = x.clamp(0, size_info.width() as i32 - 1) as usize;
-        let y = y.clamp(0, size_info.height() as i32 - 1) as usize;
+        let whole = self.ctx.display().whole;
+        let x = x.clamp(0, whole.width() as i32 - 1) as usize;
+        let y = y.clamp(0, whole.height() as i32 - 1) as usize;
         self.ctx.mouse_mut().x = x;
         self.ctx.mouse_mut().y = y;
 

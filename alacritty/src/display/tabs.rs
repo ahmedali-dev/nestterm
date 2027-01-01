@@ -29,6 +29,13 @@ pub enum TabRequest {
     ToggleHidden,
     /// Move the tabs between the top and the side.
     ToggleSide,
+    /// Divide the pane in use, to the right or down.
+    Split(bool),
+    /// Go to the pane on this side.
+    Focus(crate::display::panes::Direction),
+    /// Give the pane in use the whole tab, or its place back.
+    Zoom,
+    ClosePane,
     /// Move the tab on screen to this place.
     Move(usize),
 }

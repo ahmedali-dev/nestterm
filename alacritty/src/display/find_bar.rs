@@ -57,10 +57,7 @@ impl Display {
         let scale = self.window.scale_factor as f32;
         let (cw, ch) = (size.cell_width(), size.cell_height());
         let margin = shape::current().px(shape::Field::Margin, scale).max(6. * scale);
-        let top = match self.tab_layout {
-            tabs::TabLayout::Top => tabs::bar_height(ch),
-            _ => 0.,
-        } + margin;
+        let top = size.top() + margin;
         let right = self.clear_of_corner(size.width() - margin, top);
         let width = (62. * cw).min(right - size.sidebar() - margin).floor();
         let bar = tabs::Area { x: right - width, y: top, width, height: (2. * ch).floor() };

@@ -1042,6 +1042,19 @@ fn tab_shortcut(key: &Key, mods: ModifiersState) -> Option<crate::display::tabs:
         Key::Named(NamedKey::Tab) if mods.control_key() => {
             Some(if mods.shift_key() { TabRequest::Previous } else { TabRequest::Next })
         },
+        Key::Character(c) if primary && c.eq_ignore_ascii_case("d") => Some(TabRequest::Split(false)),
+        Key::Character(c) if primary && c.eq_ignore_ascii_case("s") => Some(TabRequest::Split(true)),
+        Key::Named(NamedKey::Enter) if primary => Some(TabRequest::Zoom),
+        Key::Named(named) if mods.alt_key() && (mods.control_key() || mods.super_key()) => {
+            use crate::display::panes::Direction;
+            Some(TabRequest::Focus(match named {
+                NamedKey::ArrowLeft => Direction::Left,
+                NamedKey::ArrowRight => Direction::Right,
+                NamedKey::ArrowUp => Direction::Up,
+                NamedKey::ArrowDown => Direction::Down,
+                _ => return None,
+            }))
+        },
         Key::Character(c) if primary && (c == "/" || c == "?") => Some(TabRequest::Shortcuts),
         Key::Character(c) if primary && c.eq_ignore_ascii_case("j") => {
             Some(TabRequest::InputPosition)

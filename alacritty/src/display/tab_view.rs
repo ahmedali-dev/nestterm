@@ -7,6 +7,8 @@ use super::*;
 pub enum CloseTarget {
     /// The tab with this id.
     Tab(u64),
+    /// The pane with this id.
+    Pane(u64),
     Window,
 }
 
@@ -70,7 +72,7 @@ impl Display {
         }
         if layout != self.tab_layout {
             let leaving = (layout == tabs::TabLayout::Hidden)
-                .then_some((self.tab_layout, self.size_info));
+                .then_some((self.tab_layout, self.whole));
             self.bar_slide = Some(BarSlide { leaving });
             self.anim.start(anim::Motion::Bar);
         }
@@ -104,7 +106,7 @@ impl Display {
     pub fn on_tab_edge(&self, x: usize) -> bool {
         let grab = 4. * self.window.scale_factor as f32;
         self.tab_layout == tabs::TabLayout::Side
-            && (x as f32 - self.size_info.sidebar()).abs() <= grab
+            && (x as f32 - self.whole.sidebar()).abs() <= grab
     }
 
     pub fn start_tab_resize(&mut self, x: usize) -> bool {
@@ -117,7 +119,7 @@ impl Display {
         if !self.resizing_tabs {
             return false;
         }
-        let size = self.size_info;
+        let size = self.whole;
         let width = tabs::side_width(size.cell_width(), size.width(), x as f32 / size.cell_width());
         if width != size.sidebar() {
             self.tab_columns = width / size.cell_width();
@@ -176,7 +178,7 @@ impl Display {
     /// A click while the list is open: the shell under it, if any.
     pub fn shell_menu_click(&self, x: usize, y: usize) -> Option<usize> {
         let anchor = self.tab_geometry().shells?;
-        let (_, rows) = self.shell_menu.as_ref()?.areas(anchor, &self.size_info);
+        let (_, rows) = self.shell_menu.as_ref()?.areas(anchor, &self.whole);
         rows.iter().position(|row| row.contains(x as f32, y as f32))
     }
 
@@ -185,7 +187,7 @@ impl Display {
         let Some(menu) = self.shell_menu.clone() else { return };
         // Hiding the tabs takes the button, and the list, away.
         let Some(anchor) = self.tab_geometry().shells else { return };
-        let size = self.size_info;
+        let size = self.whole;
         let metrics = self.glyph_cache.font_metrics();
         let scale = self.window.scale_factor as f32;
         let (cell_w, cell_h) = (size.cell_width(), size.cell_height());
@@ -252,11 +254,11 @@ impl Display {
         for (text, x, y, color) in labels {
             self.draw_text_at(&text, x, y + lift, mix(panel, color, shown));
         }
-        self.renderer.resize(&self.size_info);
+        self.renderer.resize(&self.whole);
     }
 
     pub(super) fn tab_geometry(&self) -> tabs::Geometry {
-        tabs::Geometry::scrolled(self.tab_layout, self.tabs.len(), &self.size_info, self.first_tab)
+        tabs::Geometry::scrolled(self.tab_layout, self.tabs.len(), &self.whole, self.first_tab)
     }
 
     /// Scroll the side bar by `pixels` of wheel movement, when the pointer is
@@ -270,14 +272,14 @@ impl Display {
         if !over {
             return false;
         }
-        let row = 3.4 * self.size_info.cell_height();
+        let row = 3.4 * self.whole.cell_height();
         // A wheel notch is a line, and moves one tab; a touchpad moves freely.
-        let line = f64::from(self.size_info.cell_height());
+        let line = f64::from(self.whole.cell_height());
         self.tab_scroll_px +=
             if pixels.abs() == line { row * pixels.signum() as f32 } else { pixels as f32 };
         let steps = (self.tab_scroll_px / row).trunc();
         self.tab_scroll_px -= steps * row;
-        let last = self.tabs.len().saturating_sub(tabs::side_capacity(&self.size_info));
+        let last = self.tabs.len().saturating_sub(tabs::side_capacity(&self.whole));
         let first = (self.first_tab.min(last) as isize - steps as isize).clamp(0, last as isize);
         if first as usize != self.first_tab {
             self.first_tab = first as usize;
@@ -289,7 +291,7 @@ impl Display {
 
     /// Scroll the side bar just far enough to show the current tab.
     pub(super) fn reveal_tab(&mut self) {
-        let shown = tabs::side_capacity(&self.size_info);
+        let shown = tabs::side_capacity(&self.whole);
         let last = self.tabs.len().saturating_sub(shown);
         let lowest = (self.active_tab + 1).saturating_sub(shown);
         self.first_tab = self.first_tab.clamp(lowest, self.active_tab.max(lowest)).min(last);
@@ -346,6 +348,15 @@ impl Display {
         }
     }
 
+    /// Whether something lies over the panes and takes the mouse.
+    pub fn window_has_menu(&self) -> bool {
+        self.settings_active()
+            || self.close_prompt.is_some()
+            || self.shell_menu.is_some()
+            || self.block_menu.is_some()
+            || self.command_input.palette_open
+    }
+
     pub fn ask_close(&mut self, target: CloseTarget, running: usize) {
         self.close_prompt = Some(ClosePrompt { target, running });
         self.shell_menu = None;
@@ -361,7 +372,7 @@ impl Display {
 
     /// The question's card and its two buttons: keep, then close.
     pub(super) fn close_prompt_areas(&self) -> [tabs::Area; 3] {
-        let size = self.size_info;
+        let size = self.whole;
         let (cw, ch) = (size.cell_width(), size.cell_height());
         let width = (48. * cw).min(size.width() - 2. * cw);
         let height = (7.2 * ch).floor();
@@ -393,7 +404,7 @@ impl Display {
 
     pub(super) fn draw_close_prompt(&mut self) {
         let Some(prompt) = self.close_prompt else { return };
-        let size = self.size_info;
+        let size = self.whole;
         let metrics = self.glyph_cache.font_metrics();
         let scale = self.window.scale_factor as f32;
         let (cw, ch) = (size.cell_width(), size.cell_height());
@@ -432,6 +443,7 @@ impl Display {
 
         let title = match prompt.target {
             CloseTarget::Tab(_) => "Close this tab?".to_string(),
+            CloseTarget::Pane(_) => "Close this pane?".to_string(),
             CloseTarget::Window => "Close the window?".to_string(),
         };
         let body = match prompt.running {
@@ -454,7 +466,7 @@ impl Display {
         for (text, x, y, color) in texts {
             self.draw_text_at(text, x, y + drop, mix(panel, color, shown));
         }
-        self.renderer.resize(&self.size_info);
+        self.renderer.resize(&self.whole);
     }
 
     /// What the shell on screen is doing.
@@ -473,7 +485,7 @@ impl Display {
         let motion = self.anim.progress(anim::Motion::Bar);
         let slide = self.bar_slide.filter(|_| motion < 1.);
         let leaving = slide.and_then(|slide| slide.leaving);
-        let (layout, size) = leaving.unwrap_or((self.tab_layout, self.size_info));
+        let (layout, size) = leaving.unwrap_or((self.tab_layout, self.whole));
         let metrics = self.glyph_cache.font_metrics();
         let scale = self.window.scale_factor as f32;
         let (cell_w, cell_h) = (size.cell_width(), size.cell_height());
@@ -822,6 +834,6 @@ impl Display {
         for (text, x, y, color) in labels {
             self.draw_text_at(&text, x + dx, y + dy, color);
         }
-        self.renderer.resize(&self.size_info);
+        self.renderer.resize(&self.whole);
     }
 }

@@ -8,16 +8,25 @@ impl Display {
     /// A reference to Term whose state is being drawn must be provided.
     ///
     /// This call may block if vsync is enabled.
-    pub fn draw<T: EventListener>(
+    ///
+    /// The pane in use, `front`, comes first and clears the window for the others.
+    pub fn draw_pane<T: EventListener>(
         &mut self,
         mut terminal: MutexGuard<'_, Term<T>>,
-        scheduler: &mut Scheduler,
         message_buffer: &MessageBuffer,
         config: &UiConfig,
         search_state: &mut SearchState,
+        front: bool,
     ) {
-        self.anim.tick(Instant::now());
-        self.blend_theme();
+        if front {
+            self.anim.tick(Instant::now());
+            self.blend_theme();
+        }
+        let split = self.pane.is_some();
+        if split {
+            self.damage_tracker.frame().mark_fully_damaged();
+            self.damage_tracker.next_frame().mark_fully_damaged();
+        }
 
         // A changed gap or padding applies to the blocks already on screen.
         terminal.sync_block_spacing();
@@ -76,14 +85,15 @@ impl Display {
         if alt_screen != self.last_alt_screen || vi_mode != self.last_vi_mode {
             self.last_alt_screen = alt_screen;
             self.last_vi_mode = vi_mode;
-            self.pending_update
-                .set_dimensions(PhysicalSize::new(size_info.width() as u32, size_info.height() as u32));
+            self.resize_next_frame();
         }
         let vi_cursor_point = if vi_mode { Some(terminal.vi_mode_cursor.point) } else { None };
 
         // Add damage from the terminal.
         match terminal.damage() {
             TermDamage::Full => self.damage_tracker.frame().mark_fully_damaged(),
+            // Lines of another pane are not those which the tracker knows.
+            TermDamage::Partial(_) if split => (),
             TermDamage::Partial(damaged_lines) => {
                 for damage in damaged_lines {
                     self.damage_tracker.frame().damage_line(damage);
@@ -117,10 +127,16 @@ impl Display {
         // Make sure this window's OpenGL context is active.
         self.make_current();
 
-        self.renderer.clear(background_color, config.window_opacity());
-        if let Some(image) = &self.background {
-            image.draw(size_info.width(), size_info.height(), self.background_opacity);
-            self.renderer.set_viewport(&size_info);
+        if front {
+            self.renderer.clear(background_color, config.window_opacity());
+            if let Some(image) = &self.background {
+                image.draw(self.whole.width(), self.whole.height(), self.background_opacity);
+                self.renderer.set_viewport(&size_info);
+            }
+        }
+        if split {
+            self.renderer.resize(&size_info);
+            self.renderer.clip(Some(&size_info));
         }
         let mut lines = RenderLines::new();
 
@@ -230,7 +246,7 @@ impl Display {
         }
 
         // Handle IME positioning and search bar rendering.
-        self.finding = searching;
+        self.finding = searching || !front;
         let ime_position = {
             let shown =
                 self.command_input.active && !self.input_hidden && !alt_screen && !vi_mode;
@@ -260,7 +276,7 @@ impl Display {
         };
 
         // Handle IME.
-        if self.ime.is_enabled() {
+        if self.ime.is_enabled() && front {
             if let Some(point) = ime_position {
                 let (fg, bg) = if search_state.regex().is_some() {
                     (config.colors.footer_bar_foreground(), config.colors.footer_bar_background())
@@ -274,6 +290,44 @@ impl Display {
 
         self.draw_message(message_buffer, config, rects);
         self.draw_find_bar(search_state, self.ime.preedit().is_none());
+        self.draw_block_menu();
+
+        // Draw hyperlink uri preview.
+        if has_highlighted_hint {
+            let cursor_point = vi_cursor_point.or(Some(cursor_point));
+            self.draw_hyperlink_preview(config, cursor_point, display_offset);
+        }
+
+        // Panes which are not in use step back.
+        if !front {
+            let size = self.size_info;
+            let area = RenderRect::new(
+                size.sidebar(),
+                size.top(),
+                size.width() - size.sidebar(),
+                size.height() - size.top(),
+                background_color,
+                0.35,
+            );
+            self.renderer.draw_rects(&size, &metrics, vec![area]);
+        }
+        if split {
+            self.renderer.clip(None);
+        }
+    }
+
+    /// Draw what belongs to the window and not to a terminal, and show it all.
+    pub fn finish_frame(&mut self, scheduler: &mut Scheduler, config: &UiConfig) {
+        let metrics = self.glyph_cache.font_metrics();
+        let pane_size = mem::replace(&mut self.size_info, self.whole);
+        self.renderer.resize(&self.whole);
+        if !self.dividers.is_empty() {
+            let bg = self.colors[NamedColor::Background];
+            let line = mix(bg, self.colors[NamedColor::Foreground], 0.18);
+            let rects = self.dividers.iter();
+            let rects = rects.map(|a| RenderRect::new(a.x, a.y, a.width, a.height, line, 1.));
+            self.renderer.draw_rects(&self.whole, &metrics, rects.collect());
+        }
 
         if self.settings_active() {
             self.draw_settings();
@@ -282,16 +336,9 @@ impl Display {
         self.draw_menu_leaving();
         self.draw_palette();
         self.draw_shell_menu();
-        self.draw_block_menu();
         self.draw_close_prompt();
 
         self.draw_render_timer(config);
-
-        // Draw hyperlink uri preview.
-        if has_highlighted_hint {
-            let cursor_point = vi_cursor_point.or(Some(cursor_point));
-            self.draw_hyperlink_preview(config, cursor_point, display_offset);
-        }
 
         // Notify winit that we're about to present.
         self.window.pre_present_notify();
@@ -321,6 +368,8 @@ impl Display {
         }
 
         self.damage_tracker.swap_damage();
+        self.size_info = pane_size;
+        self.renderer.resize(&self.size_info);
     }
 
     /// The bar with warnings and errors, over everything drawn so far.

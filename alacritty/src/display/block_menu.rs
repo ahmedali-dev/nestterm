@@ -69,7 +69,7 @@ impl BlockMenu {
         let width = ((widest + 6) as f32 * cw).min(size.width() - 2. * cw);
         let height = self.entries.len() as f32 * row + 2. * pad;
         let x = self.at.0.min(size.width() - width - cw).max(size.sidebar());
-        let y = self.at.1.min(size.height() - height - 0.5 * ch).max(0.);
+        let y = self.at.1.min(size.height() - height - 0.5 * ch).max(size.top());
         let card = tabs::Area { x: x.floor(), y: y.floor(), width, height };
         let rows = (0..self.entries.len())
             .map(|i| tabs::Area {

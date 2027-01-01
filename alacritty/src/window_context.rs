@@ -9,7 +9,7 @@ use std::os::unix::io::{AsRawFd, RawFd};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use glutin::config::Config as GlutinConfig;
 use glutin::display::GetGlDisplay;
@@ -17,12 +17,12 @@ use glutin::display::GetGlDisplay;
 use glutin::platform::x11::X11GlConfigExt;
 use log::info;
 use serde_json as json;
-use winit::event::{Event as WinitEvent, Modifiers, WindowEvent};
+use winit::event::{ElementState, Event as WinitEvent, Modifiers, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::raw_window_handle::HasDisplayHandle;
-use winit::window::WindowId;
+use winit::window::{CursorIcon, WindowId};
 
-use alacritty_terminal::event::{Notify, OnResize};
+use alacritty_terminal::event::Notify;
 use alacritty_terminal::event::Event as TerminalEvent;
 use alacritty_terminal::event_loop::{EventLoop as PtyEventLoop, Msg, Notifier};
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -33,7 +33,8 @@ use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi;
 
-use crate::display::{CloseTarget, history};
+use crate::display::panes::Node;
+use crate::display::{CloseTarget, PaneState, history};
 use crate::display::settings_panel::{Page, Row};
 use crate::display::tabs::TabState;
 use crate::cli::{ParsedOptions, WindowOptions};
@@ -82,6 +83,11 @@ pub struct WindowContext {
     next_tab_id: u64,
     /// Lets background work report to the event loop.
     proxy: Option<EventLoopProxy<Event>>,
+    /// The other panes of the tab on screen.
+    panes: Panes,
+    /// Where the pointer is, and the border between panes it holds.
+    pointer: (f32, f32),
+    held_border: Option<usize>,
     /// Remembers the tabs for the next start.
     keeper: Option<session::Keeper>,
     /// Whether this window's tabs are worth remembering, still.
@@ -105,6 +111,20 @@ struct Session {
     view: TabView,
     /// A command finished here while another tab was on screen.
     unseen: bool,
+    /// Its place on screen.
+    pane: PaneState,
+    /// The other panes of its tab.
+    panes: Panes,
+}
+
+/// The panes of a tab besides the one in use.
+#[derive(Default)]
+struct Panes {
+    /// How they share the room; `None` with a single one.
+    layout: Option<Node>,
+    sleepers: Vec<Session>,
+    /// The pane in use has the whole tab.
+    zoomed: bool,
 }
 
 impl Drop for Session {
@@ -295,6 +315,9 @@ impl WindowContext {
             tab_id: 0,
             next_tab_id: 1,
             proxy: own_proxy,
+            panes: Panes::default(),
+            pointer: (0., 0.),
+            held_border: None,
             keeper: None,
             remembered,
             cursor_blink_timed_out: Default::default(),
@@ -388,6 +411,251 @@ impl WindowContext {
             mem::swap(&mut self.shell_pid, &mut session.shell.shell_pid);
         }
         self.display.swap_view(&mut session.view);
+        self.display.swap_pane(&mut session.pane);
+    }
+
+    /// The same for a tab with all of its panes.
+    fn swap_tab(&mut self, session: &mut Session) {
+        self.swap_session(session);
+        mem::swap(&mut self.panes, &mut session.panes);
+        self.held_border = None;
+    }
+
+    /// Find a shell which is not in use, among tabs and their panes. Returns
+    /// it, and whether it is on screen.
+    fn session<'a>(
+        background: &'a mut [Session],
+        panes: &'a mut Panes,
+        id: u64,
+    ) -> Option<(&'a mut Session, bool)> {
+        if let Some(at) = panes.sleepers.iter().position(|pane| pane.id == id) {
+            return Some((&mut panes.sleepers[at], !panes.zoomed));
+        }
+        for tab in background {
+            if tab.id == id {
+                return Some((tab, false));
+            }
+            if let Some(at) = tab.panes.sleepers.iter().position(|pane| pane.id == id) {
+                return Some((&mut tab.panes.sleepers[at], false));
+            }
+        }
+        None
+    }
+
+    /// Every shell which is not in use.
+    fn others(&self) -> impl Iterator<Item = &Session> {
+        let tabs = self.background.iter().flat_map(|tab| {
+            std::iter::once(tab).chain(tab.panes.sleepers.iter())
+        });
+        tabs.chain(self.panes.sleepers.iter())
+    }
+
+    /// Divide the pane in use and go to the new one.
+    fn split(&mut self, proxy: &EventLoopProxy<Event>, down: bool) {
+        // Both halves need room for a line and some output.
+        let size = self.display.size_info;
+        let (wide, high) = (size.width() - size.sidebar(), size.height() - size.top());
+        let (cw, ch) = (size.cell_width(), size.cell_height());
+        if (down && high < 20. * ch) || (!down && wide < 50. * cw) {
+            return;
+        }
+        #[cfg(not(windows))]
+        let folder = tty::foreground_process_path(self.master_fd, self.shell_pid).ok();
+        #[cfg(windows)]
+        let folder = None;
+        let Some(mut session) = self.new_session(proxy, None, folder, "") else { return };
+        let (old, new) = (self.tab_id, session.id);
+        self.panes.layout.get_or_insert(Node::Pane(old)).split(old, new, down);
+        self.panes.zoomed = false;
+        let focused = self.terminal.lock().is_focused;
+        let name = self.display.tab_name.take();
+        self.swap_session(&mut session);
+        self.display.tab_name = name;
+        session.shell.terminal.lock().is_focused = false;
+        self.panes.sleepers.push(session);
+        self.show_active(focused);
+    }
+
+    /// Go to another pane of this tab.
+    fn focus_pane(&mut self, id: u64) {
+        let Some(at) = self.panes.sleepers.iter().position(|pane| pane.id == id) else { return };
+        let focused = self.terminal.lock().is_focused;
+        // A name is for the tab, whichever pane is in use.
+        let name = self.display.tab_name.take();
+        let mut session = self.panes.sleepers.swap_remove(at);
+        session.unseen = false;
+        self.swap_session(&mut session);
+        self.display.tab_name = name;
+        session.shell.terminal.lock().is_focused = false;
+        self.panes.sleepers.push(session);
+        self.panes.zoomed = false;
+        self.show_active(focused);
+    }
+
+    /// Close a pane of any tab which has several. Returns `false` if the shell
+    /// with this id is all its tab has.
+    fn close_pane(&mut self, id: u64) -> bool {
+        if id == self.tab_id {
+            let Some(heir) = self.panes.layout.as_mut().and_then(|node| node.remove(id)) else {
+                return false;
+            };
+            self.focus_pane(heir);
+            self.panes.sleepers.retain(|pane| pane.id != id);
+        } else if self.panes.sleepers.iter().any(|pane| pane.id == id) {
+            self.panes.layout.as_mut().and_then(|node| node.remove(id));
+            self.panes.sleepers.retain(|pane| pane.id != id);
+        } else {
+            let tab = self.background.iter_mut().find(|tab| {
+                tab.id == id || tab.panes.sleepers.iter().any(|pane| pane.id == id)
+            });
+            let Some(tab) = tab else { return false };
+            let Some(heir) = tab.panes.layout.as_mut().and_then(|node| node.remove(id)) else {
+                return false;
+            };
+            if tab.id == id {
+                let Some(at) = tab.panes.sleepers.iter().position(|pane| pane.id == heir) else {
+                    return false;
+                };
+                let mut next = tab.panes.sleepers.swap_remove(at);
+                next.view.tab_name = tab.view.tab_name.take();
+                next.panes = mem::take(&mut tab.panes);
+                *tab = next;
+            } else {
+                tab.panes.sleepers.retain(|pane| pane.id != id);
+            }
+            if tab.panes.sleepers.is_empty() {
+                tab.panes = Panes::default();
+            }
+        }
+        if self.panes.sleepers.is_empty() {
+            self.panes = Panes::default();
+        }
+        self.place_panes();
+        self.display.resize_next_frame();
+        self.request_redraw();
+        true
+    }
+
+    /// Tell the display which part of the window every pane has.
+    fn place_panes(&mut self) {
+        let layout = self.panes.layout.as_ref().filter(|_| !self.panes.zoomed);
+        self.display.pane = layout.and_then(|node| node.part(self.tab_id));
+        for pane in &mut self.panes.sleepers {
+            pane.pane.part = layout.and_then(|node| node.part(pane.id));
+        }
+        let line = (self.display.window.scale_factor as f32).max(1.).floor();
+        let borders = layout.map(Node::borders).unwrap_or_default();
+        let dividers = borders.iter().map(|border| {
+            let mut area = self.display.part_area(border.part);
+            if border.down {
+                area.y += (area.height * border.ratio).round();
+                area.height = line;
+            } else {
+                area.x += (area.width * border.ratio).round();
+                area.width = line;
+            }
+            area
+        });
+        self.display.dividers = dividers.collect();
+    }
+
+    /// Resize the panes which are not in use, after the one which is.
+    fn fit_panes(&mut self) {
+        self.place_panes();
+        if self.panes.zoomed {
+            return;
+        }
+        let mut panes = mem::take(&mut self.panes.sleepers);
+        for pane in &mut panes {
+            self.display.swap_view(&mut pane.view);
+            self.display.swap_pane(&mut pane.pane);
+            self.display.fit_pane(
+                &mut pane.shell.terminal.lock(),
+                &mut pane.shell.notifier,
+                &MessageBuffer::default(),
+                &mut SearchState::default(),
+                &self.config,
+            );
+            self.display.swap_pane(&mut pane.pane);
+            self.display.swap_view(&mut pane.view);
+        }
+        self.panes.sleepers = panes;
+        self.display.forget_damage();
+    }
+
+    /// Presses between and on panes. Returns whether the event was for them only.
+    fn pane_event(&mut self, event: &WindowEvent) -> bool {
+        if self.panes.layout.is_none() || self.panes.zoomed || self.display.window_has_menu() {
+            return false;
+        }
+        // The line itself is too fine to catch.
+        let grab = 4. * self.display.window.scale_factor as f32;
+        let near = |display: &Display, (x, y): (f32, f32)| {
+            display.dividers.iter().position(|line| {
+                x >= line.x - grab
+                    && x <= line.x + line.width + grab
+                    && y >= line.y - grab
+                    && y <= line.y + line.height + grab
+            })
+        };
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                self.pointer = (position.x as f32, position.y as f32);
+                let held = self.held_border;
+                let Some(index) = held.or_else(|| {
+                    let free = self.mouse.left_button_state == ElementState::Released;
+                    near(&self.display, self.pointer).filter(|_| free)
+                }) else {
+                    return false;
+                };
+                let down = self.display.dividers.get(index).is_some_and(|a| a.width > a.height);
+                let icon = if down { CursorIcon::RowResize } else { CursorIcon::ColResize };
+                self.display.window.set_mouse_cursor(icon);
+                // The shape of the pointer is chosen anew on leaving.
+                self.mouse.inside_text_area = false;
+                if held.is_some() {
+                    let whole = self.display.whole;
+                    let x = (self.pointer.0 - whole.sidebar()) / (whole.width() - whole.sidebar());
+                    let y = (self.pointer.1 - whole.top()) / (whole.height() - whole.top());
+                    if let Some(node) = &mut self.panes.layout {
+                        node.drag(index, x, y);
+                    }
+                    self.place_panes();
+                    self.display.resize_next_frame();
+                    self.request_redraw();
+                }
+                true
+            },
+            WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
+                if *button == MouseButton::Left {
+                    self.held_border = near(&self.display, self.pointer);
+                    if self.held_border.is_some() {
+                        return true;
+                    }
+                }
+                self.focus_under_pointer();
+                false
+            },
+            WindowEvent::MouseInput { state: ElementState::Released, button, .. } => {
+                *button == MouseButton::Left && self.held_border.take().is_some()
+            },
+            WindowEvent::MouseWheel { .. } => {
+                self.focus_under_pointer();
+                false
+            },
+            _ => false,
+        }
+    }
+
+    fn focus_under_pointer(&mut self) {
+        let (x, y) = self.pointer;
+        let under = self.panes.sleepers.iter().find(|pane| {
+            let part = pane.pane.part;
+            part.is_some_and(|part| self.display.part_area(part).contains(x, y))
+        });
+        if let Some(id) = under.map(|pane| pane.id) {
+            self.focus_pane(id);
+        }
     }
 
     /// Bring the tab at `index` of the bar on screen.
@@ -400,7 +668,7 @@ impl WindowContext {
         let slot = if index > self.active_tab { index - 1 } else { index };
         let mut session = self.background.remove(slot);
         session.unseen = false;
-        self.swap_session(&mut session);
+        self.swap_tab(&mut session);
         self.background.insert(self.active_tab - usize::from(self.active_tab > index), session);
         self.active_tab = index;
         self.show_active(focused);
@@ -408,20 +676,13 @@ impl WindowContext {
 
     /// Fit the newly shown terminal to the window.
     fn show_active(&mut self, focused: bool) {
-        let size = self.display.size_info;
-        {
-            let mut terminal = self.terminal.lock();
-            terminal.is_focused = focused;
-            terminal.resize(size);
-        }
-        self.notifier.on_resize(size.into());
+        self.terminal.lock().is_focused = focused;
+        self.place_panes();
+        self.display.forget_damage();
         self.search_state = Default::default();
         self.inline_search_state = Default::default();
         self.mouse.hint_highlight_dirty = true;
-        self.display.pending_update.set_dimensions(winit::dpi::PhysicalSize::new(
-            size.width() as u32,
-            size.height() as u32,
-        ));
+        self.display.resize_next_frame();
         self.dirty = true;
     }
 
@@ -441,6 +702,23 @@ impl WindowContext {
         folder: Option<PathBuf>,
         before: &str,
     ) {
+        let Some(mut session) = self.new_session(proxy, shell, folder, before) else { return };
+        let focused = self.terminal.lock().is_focused;
+        self.swap_tab(&mut session);
+        // The previous tab keeps its place; the new one goes right after it.
+        self.background.insert(self.active_tab, session);
+        self.active_tab += 1;
+        self.show_active(focused);
+    }
+
+    /// Start a shell which is not on screen yet.
+    fn new_session(
+        &mut self,
+        proxy: &EventLoopProxy<Event>,
+        shell: Option<String>,
+        folder: Option<PathBuf>,
+        before: &str,
+    ) -> Option<Session> {
         let mut pty_config = self.config.pty_config();
         if folder.is_some() {
             pty_config.working_directory = folder;
@@ -457,20 +735,15 @@ impl WindowContext {
         let shell = match shell {
             Ok(shell) => shell,
             Err(err) => {
-                log::error!("Could not open tab: {err}");
-                return;
+                log::error!("Could not start a shell: {err}");
+                return None;
             },
         };
         self.next_tab_id += 1;
 
         let view = TabView::following(&self.display.command_input, cwd);
-        let focused = self.terminal.lock().is_focused;
-        let mut session = Session { id, shell, view, unseen: false };
-        self.swap_session(&mut session);
-        // The previous tab keeps its place; the new one goes right after it.
-        self.background.insert(self.active_tab, session);
-        self.active_tab += 1;
-        self.show_active(focused);
+        let pane = PaneState::new(self.display.size_info);
+        Some(Session { id, shell, view, unseen: false, pane, panes: Panes::default() })
     }
 
     /// Close the tab at `index`; the last one stays.
@@ -521,14 +794,19 @@ impl WindowContext {
         if id == self.tab_id {
             return Some(self.active_tab);
         }
-        let slot = self.background.iter().position(|session| session.id == id)?;
+        if self.panes.sleepers.iter().any(|pane| pane.id == id) {
+            return Some(self.active_tab);
+        }
+        let slot = self.background.iter().position(|tab| {
+            tab.id == id || tab.panes.sleepers.iter().any(|pane| pane.id == id)
+        })?;
         Some(slot + usize::from(slot >= self.active_tab))
     }
 
     fn running_tabs(&self) -> usize {
         let busy = |state| state == TabState::Running;
         usize::from(busy(self.display.tab_state()))
-            + self.background.iter().filter(|session| busy(session.view.state())).count()
+            + self.others().filter(|session| busy(session.view.state())).count()
     }
 
     /// Ask first when closing `target` would stop a command; `true` if asked.
@@ -538,16 +816,19 @@ impl WindowContext {
             self.display.dismiss_close_prompt();
             return false;
         }
+        let busy = |session: &Session| session.view.state() == TabState::Running;
         let running = match target {
             CloseTarget::Window => self.running_tabs(),
+            CloseTarget::Pane(_) => usize::from(self.display.tab_state() == TabState::Running),
             CloseTarget::Tab(id) if id == self.tab_id => {
-                usize::from(self.display.tab_state() == TabState::Running)
+                let others = self.panes.sleepers.iter().filter(|pane| busy(pane));
+                usize::from(self.display.tab_state() == TabState::Running) + others.count()
             },
-            CloseTarget::Tab(id) => usize::from(
-                self.background
-                    .iter()
-                    .any(|s| s.id == id && s.view.state() == TabState::Running),
-            ),
+            CloseTarget::Tab(id) => {
+                let tab = self.background.iter().filter(|tab| tab.id == id);
+                let panes = tab.flat_map(|tab| std::iter::once(tab).chain(&tab.panes.sleepers));
+                panes.filter(|pane| busy(pane)).count()
+            },
         };
         if running == 0 || self.display.window.hold {
             return false;
@@ -572,22 +853,29 @@ impl WindowContext {
             });
             blocks.collect()
         };
-        let mut tabs: Vec<session::Tab> = self
-            .background
-            .iter()
-            .map(|tab| session::Tab {
-                folder: tab.view.shell_cwd.clone(),
-                name: tab.view.tab_name.clone(),
-                output: output(&tab.shell.terminal),
-            })
-            .collect();
+        let saved = |tab: &Session| session::Tab {
+            folder: tab.view.shell_cwd.clone(),
+            name: tab.view.tab_name.clone(),
+            output: output(&tab.shell.terminal),
+        };
         let shown = session::Tab {
             folder: self.display.shell_cwd.clone(),
             name: self.display.tab_name.clone(),
             output: output(&self.terminal),
         };
-        tabs.insert(self.active_tab, shown);
-        session::Saved { tabs, active: self.active_tab }
+        // Other panes come back as tabs after their own.
+        let (before, after) = self.background.split_at(self.active_tab);
+        let with_panes = |tab: &Session| {
+            let mut tabs = vec![saved(tab)];
+            tabs.extend(tab.panes.sleepers.iter().map(saved));
+            tabs
+        };
+        let mut tabs: Vec<_> = before.iter().flat_map(with_panes).collect();
+        let active = tabs.len();
+        tabs.push(shown);
+        tabs.extend(self.panes.sleepers.iter().map(saved));
+        tabs.extend(after.iter().flat_map(with_panes));
+        session::Saved { tabs, active }
     }
 
     /// Note which tabs are open, in case there is no time for it later.
@@ -618,6 +906,7 @@ impl WindowContext {
     fn close_window(&mut self) {
         self.end_session();
         self.background.clear();
+        self.panes = Panes::default();
         self.active_tab = 0;
         self.display.window.hold = false;
         self.terminal.lock().exit();
@@ -628,6 +917,20 @@ impl WindowContext {
         let count = shells + usize::from(self.display.settings.is_some());
         let current = if self.display.settings_active() { shells } else { self.active_tab };
         let request = match self.display.tab_request.take() {
+            // Panes first, then the tab they are in.
+            Some(TabRequest::CloseActive)
+                if !self.display.settings_active() && self.panes.layout.is_some() =>
+            {
+                Some(TabRequest::ClosePane)
+            },
+            Some(TabRequest::Split(_) | TabRequest::Focus(_) | TabRequest::Zoom)
+                if self.display.settings_active() =>
+            {
+                return;
+            },
+            Some(TabRequest::ClosePane) if self.panes.layout.is_none() => {
+                Some(TabRequest::CloseActive)
+            },
             // The settings tab sits after the shells.
             Some(TabRequest::Close(index)) if index == shells => {
                 self.display.close_settings();
@@ -653,6 +956,11 @@ impl WindowContext {
                 match self.display.close_prompt.map(|prompt| prompt.target) {
                     Some(CloseTarget::Window) => Some(TabRequest::CloseWindow),
                     Some(CloseTarget::Tab(id)) => self.tab_index(id).map(TabRequest::Close),
+                    Some(CloseTarget::Pane(id)) => {
+                        self.display.dismiss_close_prompt();
+                        self.close_pane(id);
+                        return;
+                    },
                     None => None,
                 }
             },
@@ -662,6 +970,7 @@ impl WindowContext {
             Some(TabRequest::CloseWindow) => Some(CloseTarget::Window),
             Some(TabRequest::Close(index)) => self.tab_id_at(index).map(CloseTarget::Tab),
             Some(TabRequest::CloseActive) => Some(CloseTarget::Tab(self.tab_id)),
+            Some(TabRequest::ClosePane) => Some(CloseTarget::Pane(self.tab_id)),
             _ => None,
         };
         if target.is_some_and(|target| self.held_back(target)) {
@@ -706,6 +1015,20 @@ impl WindowContext {
                 self.dirty = true;
             },
             Some(TabRequest::Select(index)) => self.show_tab(index),
+            Some(TabRequest::Split(down)) => self.split(proxy, down),
+            Some(TabRequest::Focus(direction)) => {
+                let node = self.panes.layout.as_ref();
+                if let Some(id) = node.and_then(|node| node.neighbour(self.tab_id, direction)) {
+                    self.focus_pane(id);
+                }
+            },
+            Some(TabRequest::Zoom) if self.panes.layout.is_some() => {
+                self.panes.zoomed = !self.panes.zoomed;
+                let focused = self.terminal.lock().is_focused;
+                self.show_active(focused);
+            },
+            Some(TabRequest::Zoom) => (),
+            Some(TabRequest::ClosePane) => _ = self.close_pane(self.tab_id),
             // The others keep their order around it.
             Some(TabRequest::Move(index)) if !self.display.settings_active() => {
                 self.active_tab = index.min(self.background.len());
@@ -717,11 +1040,9 @@ impl WindowContext {
             Some(TabRequest::Close(index)) if shells > 1 => self.close_tab(index),
             Some(TabRequest::CloseActive) if shells > 1 => self.close_tab(self.active_tab),
             // Closing the only tab closes the window.
-            Some(TabRequest::Close(_) | TabRequest::CloseActive) => {
-                self.display.window.hold = false;
-                self.terminal.lock().exit();
+            Some(TabRequest::Close(_) | TabRequest::CloseActive | TabRequest::CloseWindow) => {
+                self.close_window();
             },
-            Some(TabRequest::CloseWindow) => self.close_window(),
             // Answered above.
             Some(TabRequest::ConfirmClose | TabRequest::KeepOpen) | None => (),
         }
@@ -735,7 +1056,13 @@ impl WindowContext {
             _ => None,
         };
         if tab == self.tab_id {
-            // An exiting shell closes its tab while others remain.
+            // An exiting shell closes its pane, or its tab while others remain.
+            if matches!(terminal_event, Some(TerminalEvent::Exit))
+                && !self.display.window.hold
+                && self.close_pane(tab)
+            {
+                return true;
+            }
             if matches!(terminal_event, Some(TerminalEvent::Exit))
                 && !self.background.is_empty()
                 && !self.display.window.hold
@@ -748,33 +1075,42 @@ impl WindowContext {
         }
 
         // Events of closed tabs are dropped.
-        let Some(slot) = self.background.iter().position(|s| s.id == tab) else { return true };
+        if matches!(terminal_event, Some(TerminalEvent::Exit)) {
+            if !self.close_pane(tab) {
+                if let Some(index) = self.tab_index(tab) {
+                    self.close_tab(index);
+                    self.request_redraw();
+                }
+            }
+            return true;
+        }
+        let found = Self::session(&mut self.background, &mut self.panes, tab);
+        let Some((session, visible)) = found else { return true };
         match terminal_event {
-            Some(TerminalEvent::Exit) => {
-                let index = slot + usize::from(slot >= self.active_tab);
-                self.close_tab(index);
-                self.request_redraw();
-            },
+            Some(TerminalEvent::Wakeup) if visible => self.request_redraw(),
             Some(TerminalEvent::ShellMark(mark)) => {
-                let session = &mut self.background[slot];
-                session.unseen |= mark.starts_with("133;D") && session.view.running().is_some();
+                let ended = mark.starts_with("133;D") && session.view.running().is_some();
+                session.unseen |= ended && !visible;
                 self.display.swap_view(&mut session.view);
-                self.display.out_of_sight = true;
+                self.display.out_of_sight = !visible;
                 self.display.apply_shell_mark(mark);
                 self.display.out_of_sight = false;
                 self.display.swap_view(&mut session.view);
+                if visible {
+                    self.display.resize_next_frame();
+                }
                 self.request_redraw();
             },
             Some(TerminalEvent::PtyWrite(text)) => {
-                self.background[slot].shell.notifier.notify(text.clone().into_bytes());
+                session.shell.notifier.notify(text.clone().into_bytes());
             },
             Some(TerminalEvent::ColorRequest(index, format)) => {
                 let text = format(self.display.colors[*index].0);
-                self.background[slot].shell.notifier.notify(text.into_bytes());
+                session.shell.notifier.notify(text.into_bytes());
             },
             Some(TerminalEvent::TextAreaSizeRequest(format)) => {
-                let text = format(self.display.size_info.into());
-                self.background[slot].shell.notifier.notify(text.into_bytes());
+                let text = format(session.pane.size_info.into());
+                session.shell.notifier.notify(text.into_bytes());
             },
             _ => (),
         }
@@ -797,7 +1133,7 @@ impl WindowContext {
 
         self.display.update_config(&self.config);
         self.terminal.lock().set_options(self.config.term_options());
-        for session in &self.background {
+        for session in self.others() {
             session.shell.terminal.lock().set_options(self.config.term_options());
         }
 
@@ -943,20 +1279,40 @@ impl WindowContext {
         let mut notes: Vec<_> = self
             .background
             .iter()
-            .map(|s| TabNote { command: s.view.running(), unseen: s.unseen })
+            .map(|s| TabNote {
+                command: s.view.running(),
+                unseen: s.unseen || s.panes.sleepers.iter().any(|pane| pane.unseen),
+            })
             .collect();
         notes.insert(self.active_tab, Default::default());
         self.display.set_tabs(labels, states, notes, self.active_tab);
 
         // Redraw the window.
         let terminal = self.terminal.lock();
-        self.display.draw(
+        self.display.draw_pane(
             terminal,
-            scheduler,
             &self.message_buffer,
             &self.config,
             &mut self.search_state,
+            true,
         );
+        let mut running = false;
+        for pane in self.panes.sleepers.iter_mut().filter(|_| !self.panes.zoomed) {
+            running |= pane.view.state() == TabState::Running;
+            self.display.swap_view(&mut pane.view);
+            self.display.swap_pane(&mut pane.pane);
+            self.display.refresh_input_visibility();
+            self.display.draw_pane(
+                pane.shell.terminal.lock(),
+                &MessageBuffer::default(),
+                &self.config,
+                &mut SearchState::default(),
+                false,
+            );
+            self.display.swap_pane(&mut pane.pane);
+            self.display.swap_view(&mut pane.view);
+        }
+        self.display.finish_frame(scheduler, &self.config);
 
         self.keep_session();
 
@@ -969,7 +1325,8 @@ impl WindowContext {
         }
         // Spinners and clocks need far fewer frames than that.
         let timer = TimerId::new(Topic::Pulse, self.display.window.id());
-        if let Some(every) = self.display.next_tick().filter(|_| !scheduler.scheduled(timer)) {
+        let tick = self.display.next_tick().or(running.then(|| Duration::from_millis(500)));
+        if let Some(every) = tick.filter(|_| !scheduler.scheduled(timer)) {
             let event = Event::new(EventType::Pulse, self.display.window.id());
             scheduler.schedule(event, every, false, timer);
         }
@@ -994,6 +1351,7 @@ impl WindowContext {
 
                 // Continue to process all pending events.
             },
+            WinitEvent::WindowEvent { ref event, .. } if self.pane_event(event) => return,
             event => {
                 self.event_queue.push(event);
                 return;
@@ -1015,6 +1373,7 @@ impl WindowContext {
         }) {
             self.end_session();
             self.background.clear();
+            self.panes = Panes::default();
             self.active_tab = 0;
         }
 
@@ -1057,7 +1416,8 @@ impl WindowContext {
         }
 
         // Process DisplayUpdate events.
-        if self.display.pending_update.dirty {
+        let updated = self.display.pending_update.dirty;
+        if updated {
             Self::submit_display_update(
                 &mut terminal,
                 &mut self.display,
@@ -1081,6 +1441,9 @@ impl WindowContext {
         }
 
         drop(terminal);
+        if updated && self.panes.layout.is_some() {
+            self.fit_panes();
+        }
         if self.display.tab_request.is_some() {
             self.apply_tab_request(event_proxy);
         }

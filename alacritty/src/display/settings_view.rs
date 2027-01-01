@@ -80,7 +80,7 @@ impl Display {
 
     /// The part of the window the settings page covers.
     pub(super) fn settings_area(&self) -> tabs::Area {
-        let size = self.size_info;
+        let size = self.whole;
         let (x, y) = match self.tab_layout {
             tabs::TabLayout::Top => (0., tabs::bar_height(size.cell_height())),
             tabs::TabLayout::Side => (size.sidebar(), 0.),
@@ -440,7 +440,7 @@ impl Display {
             if panel.query.is_empty() { panel.page } else { settings_panel::Page::Completion };
         let follow = (follow && !panel.wheeled).then_some(panel.selected);
         let area = self.settings_area();
-        let size = &self.size_info;
+        let size = &self.whole;
         let mut layout =
             settings_panel::Layout::new(size, area, page, entries, panel.scroll, follow);
         // The button which brings hidden tabs back has the corner.
@@ -549,7 +549,7 @@ impl Display {
                 self.set_tab_layout(cycle(&[Top, Side, Hidden], &self.tab_layout, step));
             },
             Row::SidebarWidth => {
-                let size = self.size_info;
+                let size = self.whole;
                 let cw = size.cell_width();
                 // Start from the width on screen, which may be clamped.
                 let now = tabs::side_width(cw, size.width(), self.tab_columns) / cw;
@@ -618,7 +618,7 @@ impl Display {
         match row {
             Row::InputStyle => title(self.command_input.prompt_style.name()),
             Row::SidebarWidth => {
-                let size = self.size_info;
+                let size = self.whole;
                 let width = tabs::side_width(size.cell_width(), size.width(), self.tab_columns);
                 format!("{} columns", (width / size.cell_width()).round())
             },
@@ -637,7 +637,7 @@ impl Display {
         let (editing, message) = (panel.editing.clone(), panel.message.clone());
         let (item, confirm_delete) = (panel.item, panel.confirm_delete);
         let (searching, query) = (panel.searching, panel.query.clone());
-        let size = self.size_info;
+        let size = self.whole;
         let metrics = self.glyph_cache.font_metrics();
         let scale = self.window.scale_factor as f32;
         let (cw, ch) = (size.cell_width(), size.cell_height());
@@ -1037,7 +1037,7 @@ impl Display {
         for (text, x, y, color) in texts {
             self.draw_text_at(&text, x, y + drop, mix(surface, color, shown));
         }
-        self.renderer.resize(&self.size_info);
+        self.renderer.resize(&self.whole);
     }
 
     /// Text at a pixel position. The caller restores the renderer's size.
@@ -1050,7 +1050,7 @@ impl Display {
         texts: &mut Vec<(String, f32, f32, crate::display::color::Rgb)>,
     ) {
         let scale = self.window.scale_factor as f32;
-        let (cw, ch) = (self.size_info.cell_width(), self.size_info.cell_height());
+        let (cw, ch) = (self.whole.cell_width(), self.whole.cell_height());
         let bg = self.colors[NamedColor::Background];
         let fg = self.colors[NamedColor::Foreground];
         let ui = self.ui();
@@ -1090,7 +1090,7 @@ impl Display {
 
         // Real blocks, drawn on a grid of the sample's own.
         let gap = i32::from(shape.gap_rows(ch, scale));
-        let mut size = self.size_info;
+        let mut size = self.whole;
         size.sidebar = area.x;
         size.width = area.x + area.width;
         size.padding_top = area.y + 0.9 * ch;
@@ -1157,10 +1157,10 @@ impl Display {
         };
 
         let per_line =
-            settings_panel::themes_per_line(layout.column.1, self.size_info.cell_width());
+            settings_panel::themes_per_line(layout.column.1, self.whole.cell_width());
         let (first, lines) = settings_panel::theme_window(count, per_line, current, scroll);
         // A wheel notch moves one line of cards; a touchpad accumulates.
-        let line = f64::from(self.size_info.cell_height());
+        let line = f64::from(self.whole.cell_height());
         let row = 2.4 * layout.unit;
         self.tab_scroll_px +=
             if pixels.abs() == line { row * pixels.signum() as f32 } else { pixels as f32 };
@@ -1186,7 +1186,7 @@ impl Display {
         if !self.settings_active() || !layout.panel.contains(x as f32, y as f32) {
             return false;
         }
-        let line = f64::from(self.size_info.cell_height());
+        let line = f64::from(self.whole.cell_height());
         let row = 3.2 * layout.unit;
         self.tab_scroll_px +=
             if pixels.abs() == line { row * pixels.signum() as f32 } else { pixels as f32 };

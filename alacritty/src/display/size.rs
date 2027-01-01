@@ -23,8 +23,15 @@ pub struct SizeInfo<T = f32> {
     /// Padding right of the grid.
     pub(super) padding_right: T,
 
-    /// Width of the tab sidebar.
+    /// Left edge of what belongs to this grid: the width of the tab sidebar, or
+    /// where a pane starts.
     pub(super) sidebar: T,
+
+    /// Upper edge of the same: the height of the tab bar, or where a pane starts.
+    pub(super) top: T,
+
+    /// What the window has below `height`, which is the lower edge of a pane.
+    pub(super) below: T,
 
     /// Vertical window padding.
     pub(super) padding_bottom: T,
@@ -123,6 +130,8 @@ impl From<SizeInfo<f32>> for SizeInfo<u32> {
             padding_x: size_info.padding_x as u32,
             padding_right: size_info.padding_right as u32,
             sidebar: size_info.sidebar as u32,
+            top: size_info.top as u32,
+            below: size_info.below as u32,
             padding_bottom: size_info.padding_bottom as u32,
             padding_top: size_info.padding_top as u32,
             screen_lines: size_info.screen_lines,
@@ -178,6 +187,16 @@ impl<T: Clone + Copy> SizeInfo<T> {
         self.sidebar
     }
 
+    #[inline]
+    pub fn top(&self) -> T {
+        self.top
+    }
+
+    #[inline]
+    pub fn below(&self) -> T {
+        self.below
+    }
+
     /// Offset of the first grid row from the top of the window.
     #[inline]
     pub fn padding_y(&self) -> T {
@@ -220,6 +239,8 @@ impl SizeInfo<f32> {
             padding_x: padding_x.floor(),
             padding_right: padding_x.floor(),
             sidebar: 0.,
+            top: 0.,
+            below: 0.,
             padding_bottom: padding_y.floor(),
             padding_top: padding_y.floor(),
             screen_lines,
@@ -249,9 +270,22 @@ impl SizeInfo<f32> {
 
     /// Keep room for the tab bar above the grid.
     pub fn reserve_top(&mut self, height: f32) {
+        self.top = height;
         self.padding_top = self.padding_bottom + height;
         let lines = (self.height - self.padding_top - self.padding_bottom) / self.cell_height;
         self.screen_lines = cmp::max(lines as usize, MIN_SCREEN_LINES);
+    }
+
+    /// Put a grid made for a pane's size at the pane's place in the window.
+    pub fn placed(mut self, x: f32, y: f32, below: f32) -> Self {
+        self.width += x;
+        self.padding_x += x;
+        self.sidebar = x;
+        self.height += y;
+        self.padding_top += y;
+        self.top = y;
+        self.below = below;
+        self
     }
 
     /// The area of a centred command input: `columns` narrower on both sides

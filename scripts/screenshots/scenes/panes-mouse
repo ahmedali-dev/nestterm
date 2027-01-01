@@ -1,0 +1,20 @@
+run printf '\033[4:3mwavy\033[0m \033[4munder\033[0m\n'
+key ctrl+shift+s
+sleep 1
+run for i in {1..200}; do echo line $i; sleep .05; done
+click 1 300 200
+type top pane
+sleep .4
+shot 1
+drag 500 370 500 250
+sleep .5
+shot 2
+size 800 700
+sleep .4
+shot 3
+key ctrl+shift+t
+sleep .8
+shot 4
+key alt+1
+sleep .6
+shot 5

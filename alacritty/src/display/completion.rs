@@ -201,6 +201,10 @@ pub fn palette_actions() -> Vec<(String, &'static str, String)> {
     actions.extend([
         ("New tab".to_string(), "action", "Open a new tab".to_string()),
         ("Close tab".to_string(), "action", "Close this tab".to_string()),
+        ("Split right".to_string(), "tabs", "Another shell beside this one".to_string()),
+        ("Split down".to_string(), "tabs", "Another shell below this one".to_string()),
+        ("Zoom pane".to_string(), "tabs", "Give it the whole tab, or back".to_string()),
+        ("Close pane".to_string(), "tabs", "Close the one in use".to_string()),
         ("Rename tab".to_string(), "tabs", "Or double click it".to_string()),
         ("Settings".to_string(), "action", "Open the settings panel".to_string()),
         ("Open settings file".to_string(), "action", "In your text editor".to_string()),
@@ -267,6 +271,9 @@ pub(super) fn palette_shortcut(action: &str) -> Option<String> {
         "Toggle command input" => "I",
         "Search history" => return Some("Ctrl+R".into()),
         "Search output" => "F",
+        "Split right" => "D",
+        "Split down" => "S",
+        "Zoom pane" => "Enter",
         "Select last block" => "↑",
         _ => return None,
     };

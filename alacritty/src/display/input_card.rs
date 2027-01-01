@@ -325,10 +325,7 @@ impl Display {
         );
         if layout.rows != self.command_footer_lines {
             // The grid must make room for a taller or shorter input.
-            self.pending_update.set_dimensions(PhysicalSize::new(
-                size_info.width() as u32,
-                size_info.height() as u32,
-            ));
+            self.resize_next_frame();
         }
         self.command_footer_lines = layout.rows;
         self.command_popup_rows = layout.popup_rows;

@@ -1,0 +1,26 @@
+run seq 40
+key ctrl+shift+d
+sleep 1
+run ls -la
+shot 1
+key ctrl+shift+s
+sleep 1
+run vi notes.txt
+sleep .5
+shot 2
+key ctrl+alt+left
+type echo left
+sleep .3
+shot 3
+key ctrl+shift+enter
+sleep .6
+shot 4
+key ctrl+shift+enter
+key ctrl+alt+right
+sleep .5
+key ctrl+shift+w
+sleep .7
+shot 5
+key ctrl+shift+w
+sleep .7
+shot 6

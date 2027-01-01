@@ -527,7 +527,7 @@ impl RectShaderProgram {
                 gl::Uniform1f(u_cell_height, size_info.cell_height());
             }
             if let Some(u_padding_y) = self.u_padding_y {
-                gl::Uniform1f(u_padding_y, padding_y);
+                gl::Uniform1f(u_padding_y, padding_y + size_info.below());
             }
             if let Some(u_padding_x) = self.u_padding_x {
                 gl::Uniform1f(u_padding_x, size_info.padding_x());
@@ -542,7 +542,8 @@ impl RectShaderProgram {
                 gl::Uniform1f(u_undercurl_position, position);
             }
             if let Some(u_viewport_height) = self.u_viewport_height {
-                gl::Uniform1f(u_viewport_height, size_info.height());
+                // Fragments count from the bottom of the window, not of a pane.
+                gl::Uniform1f(u_viewport_height, size_info.height() + size_info.below());
             }
         }
     }

@@ -277,7 +277,8 @@ impl Renderer {
         // Prepare rect rendering state.
         unsafe {
             // Remove padding from viewport.
-            gl::Viewport(0, 0, size_info.width() as i32, size_info.height() as i32);
+            let (width, height) = (size_info.width() as i32, size_info.height() as i32);
+            gl::Viewport(0, size_info.below() as i32, width, height);
             gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE);
         }
 
@@ -361,9 +362,23 @@ impl Renderer {
         unsafe {
             gl::Viewport(
                 size.padding_x() as i32,
-                size.padding_bottom() as i32,
+                (size.padding_bottom() + size.below()) as i32,
                 size.width() as i32 - size.padding_x() as i32 - size.padding_right() as i32,
                 size.height() as i32 - size.padding_y() as i32 - size.padding_bottom() as i32,
+            );
+        }
+    }
+
+    /// Draw only inside a pane from now on, or everywhere again.
+    pub fn clip(&self, pane: Option<&SizeInfo>) {
+        unsafe {
+            let Some(size) = pane else { return gl::Disable(gl::SCISSOR_TEST) };
+            gl::Enable(gl::SCISSOR_TEST);
+            gl::Scissor(
+                size.sidebar() as i32,
+                size.below() as i32,
+                (size.width() - size.sidebar()).max(0.) as i32,
+                (size.height() - size.top()).max(0.) as i32,
             );
         }
     }
