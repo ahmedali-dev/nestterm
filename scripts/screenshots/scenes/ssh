@@ -1,0 +1,20 @@
+# A stand-in for ssh which starts a shell with another home folder.
+zshrc mkdir -p $HOME/bin $HOME/far; print IyEvYmluL2Jhc2gKWyAiJDEiID0gLUcgXSAmJiB7IGVjaG8gcmVtb3RlY29tbWFuZCBub25lOyBleGl0OyB9CmNkICIkSE9NRS9mYXIiOyBleHBvcnQgSE9NRT0kUFdEIFNIRUxMPS9iaW4vYmFzaDsgdW5zZXQgTkVTVFRFUk1fVE9LRU4gTkVTVFRFUk1fUFJPTVBUCmVjaG8gJ1BTMT0iZmFyOlx3IFwkICInID4gfi8uYmFzaHJjCmV4ZWMgc2ggLWMgIiR7QDogLTF9Ig== | base64 -d > $HOME/bin/ssh; chmod +x $HOME/bin/ssh; path=($HOME/bin $path)
+run ssh me@far
+sleep .4
+shot 1
+type y
+sleep 1
+shot 2
+run mkdir deep; cd deep; ls /nowhere
+run seq 3
+sleep .4
+type se
+sleep .6
+shot 3
+key esc
+key ctrl+u
+run exit
+sleep .5
+run pwd
+shot 4

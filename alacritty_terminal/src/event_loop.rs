@@ -512,9 +512,9 @@ impl BlockMarks {
             }
         }
         if let Some(url) = mark.strip_prefix("7;file://") {
-            let path = &url[url.find('/')?..];
-            let path = path.rsplit_once("?nestterm=").map_or(path, |(path, _)| path);
-            return Some(GridMark::Cwd(path.into()));
+            let path = crate::term::blocks::mark_folder(url);
+            let end = path.rfind("?nestterm=").unwrap_or(path.len());
+            return Some(GridMark::Cwd(path[..end].into()));
         }
         let mut fields = mark.strip_prefix("133;")?.split(';');
         match fields.next()? {
@@ -704,5 +704,7 @@ mod mark_tests {
         };
         assert_eq!(cwd(marks.apply("7;file://host/tmp?nestterm=t&sh=42")).as_deref(), Some("/tmp"));
         assert!(marks.apply("7;file://host/tmp?nestterm=other&sh=42").is_none());
+        let away = cwd(marks.apply("7;file://@host/tmp?nestterm=t"));
+        assert_eq!(away.as_deref(), Some("host:/tmp"));
     }
 }

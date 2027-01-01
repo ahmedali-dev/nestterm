@@ -121,7 +121,7 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
                     && self.ctx.display().shell_integration_seen
                 {
                     // Nothing to run, so no empty block either.
-                } else {
+                } else if self.ctx.display().command_input.fill_fields() {
                     self.run_draft(mode);
                 }
             },
@@ -233,6 +233,8 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
                     ci.popup_step(false);
                 } else if ci.tab_accepts() {
                     ci.accept_popup();
+                } else if ci.filling && ci.next_field() {
+                    // On to the next part of a saved command.
                 } else {
                     ci.ask_popup();
                 }
@@ -280,6 +282,7 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
                     ci.history.drain(..extra);
                 }
                 ci.cursor = 0;
+                ci.filling = false;
                 ci.sel_anchor = None;
                 ci.view_start = 0;
                 ci.view_line = 0;

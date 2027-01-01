@@ -40,17 +40,33 @@ impl Display {
         }
 
         // Collect renderable content before the terminal is dropped.
+        let columns = self.size_info.columns();
         let mut content = RenderableContent::new(config, self, &terminal, search_state);
         let mut grid_cells = Vec::new();
         for cell in &mut content {
             grid_cells.push(cell);
         }
+        if learn::HIDE_SECRETS.get() {
+            dress::hide(&terminal, &mut grid_cells, content.display_offset());
+        }
+        // Full-screen programs place their cells themselves.
+        let turned = if terminal.mode().contains(TermMode::ALT_SCREEN) {
+            Default::default()
+        } else {
+            dress::turn(&mut grid_cells, columns)
+        };
         let blank_screen = grid_cells.iter().all(|cell| cell.character == ' ');
         let selection_range = content.selection_range();
         let foreground_color = content.color(NamedColor::Foreground as usize);
         let background_color = content.color(NamedColor::Background as usize);
         let display_offset = content.display_offset();
-        let cursor = content.cursor();
+        let mut cursor = content.cursor();
+        if let Some(row) = turned.get(&cursor.point().line) {
+            cursor.move_to(&row.to);
+        }
+        if front {
+            self.turned = turned;
+        }
 
         let cursor_point = terminal.grid().cursor.point;
         let total_lines = terminal.grid().total_lines();
@@ -468,7 +484,7 @@ impl Display {
         }
 
         // Find highlighted hint at mouse position.
-        let point = mouse.point(&self.size_info, term.grid().display_offset());
+        let point = self.cell_under(mouse, term.grid().display_offset()).0;
         let highlighted_hint = hint::highlighted_at(term, config, point, modifiers);
 
         // Update cursor shape.

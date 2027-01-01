@@ -613,7 +613,7 @@ impl Display {
         let user_label = std::env::var("USER").unwrap_or_else(|_| "user".to_string());
         // Only this style names it, and a folder rarely changes its kind.
         let runtime = match (style, self.shell_cwd.clone()) {
-            (PromptStyle::Lean, Some(cwd)) => {
+            (PromptStyle::Lean, Some(cwd)) if !is_remote(&cwd) => {
                 if self.runtime_cache.as_ref().is_none_or(|(dir, _)| *dir != cwd) {
                     let runtime = runtime_segment(&cwd);
                     self.runtime_cache = Some((cwd, runtime));
@@ -887,7 +887,11 @@ impl Display {
         self.input_columns = visible_cols;
         let ci = &mut self.command_input;
         let (cursor_line, _) = ci.line_col(ci.cursor);
-        let cursor_col = design::width(&ci.line_before_cursor());
+        let before = ci.line_before_cursor();
+        let whole: Vec<char> =
+            ci.text.split('\n').nth(cursor_line).unwrap_or_default().chars().collect();
+        let cursor_col = bidi::caret(&whole, before.chars().count())
+            .unwrap_or_else(|| design::width(&before));
         let held = ci.view_held.is_some_and(|held| held == (ci.cursor, ci.text.len()));
         let shown = shown.min(ci.line_count());
         ci.view_line = ci.view_line.min(ci.line_count() - shown);
@@ -945,7 +949,7 @@ impl Display {
         }
 
         // Characters `from..to` of a line which are inside the view.
-        let clip = |line: &[char], from: usize, to: usize| -> Option<(usize, String)> {
+        let clip_plain = |line: &[char], from: usize, to: usize| -> Option<(usize, String)> {
             let wide = |c: &char| unicode_width::UnicodeWidthChar::width(*c).unwrap_or(0);
             let mut column: usize = line[..from.min(line.len())].iter().map(wide).sum();
             let mut part: Option<(usize, String)> = None;
@@ -956,6 +960,18 @@ impl Display {
                 column += wide(c);
             }
             part
+        };
+        // Right-to-left text goes one letter at a time, each to its own place.
+        let clip = |line: &[char], from: usize, to: usize| -> Vec<(usize, String)> {
+            let Some(places) = bidi::places(line) else {
+                return clip_plain(line, from, to).into_iter().collect();
+            };
+            let part = &places[from.min(line.len())..to.min(line.len())];
+            let seen = |&(column, _): &(usize, char)| {
+                (view..view + visible_cols).contains(&column)
+            };
+            let letters = part.iter().flatten().copied().filter(seen);
+            letters.map(|(column, glyph)| (column - view, glyph.to_string())).collect()
         };
         let col_x = |col: usize| size.padding_x() + (text_col + col) as f32 * cell_w;
 
@@ -979,11 +995,11 @@ impl Display {
             }
             let row = i - view_line;
             for (from, len, kind) in warp::highlight(line) {
-                let Some((col, part)) = clip(&chars, from, from + len) else { continue };
+                let parts = clip(&chars, from, from + len);
                 // Flags stand out as filled tags.
-                if kind == warp::Kind::Flag {
-                    let x = col_x(col) - 0.35 * cell_w;
-                    let w = (design::width(&part) as f32 + 0.7) * cell_w;
+                for (col, part) in parts.iter().filter(|_| kind == warp::Kind::Flag) {
+                    let x = col_x(*col) - 0.35 * cell_w;
+                    let w = (design::width(part) as f32 + 0.7) * cell_w;
                     let y = row_y(row);
                     let fill = mix(bg, ui.accent, 0.4);
                     rects.push(RenderRect::rounded(x, y, w, cell_h, fill, 1., 4. * scale));
@@ -1011,14 +1027,14 @@ impl Display {
                     fresh.iter().rev().find(|(a, b, _)| (*a..*b).contains(&i)).map(|new| new.2)
                 };
                 if fresh.is_empty() || (from..from + len).all(|i| new(i).is_none()) {
-                    words.push((row, col, part, color));
+                    words.extend(parts.into_iter().map(|(col, part)| (row, col, part, color)));
                     continue;
                 }
                 let mut at = from;
                 while at < from + len {
                     let strength = new(at);
                     let end = (at..from + len).find(|&i| new(i) != strength).unwrap_or(from + len);
-                    if let Some((col, part)) = clip(&chars, at, end) {
+                    for (col, part) in clip(&chars, at, end) {
                         match strength {
                             Some(t) => appearing.push((row, col, part, color, t)),
                             None => words.push((row, col, part, color)),
@@ -1030,7 +1046,7 @@ impl Display {
             if let Some((a, b)) = selection {
                 let from = a.saturating_sub(line_start);
                 let to = b.saturating_sub(line_start);
-                if let Some((col, part)) = clip(&chars, from, to) {
+                for (col, part) in clip(&chars, from, to) {
                     rects.push(RenderRect::rounded(
                         col_x(col),
                         row_y(row),

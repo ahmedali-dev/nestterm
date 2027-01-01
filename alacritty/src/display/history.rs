@@ -38,6 +38,14 @@ fn open(path: &Path, append: bool) -> io::Result<fs::File> {
     options.open(path)
 }
 
+/// Replace a file which only the owner may read.
+pub fn write_private(path: &Path, content: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    open(path, false)?.write_all(content.as_bytes())
+}
+
 fn write_all(path: &Path, commands: &[String]) -> io::Result<()> {
     let mut file = open(path, false)?;
     for command in commands {

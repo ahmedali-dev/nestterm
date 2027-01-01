@@ -321,7 +321,7 @@ impl Display {
     }
 
     pub fn git_branch(&mut self) -> Option<String> {
-        let cwd = self.shell_cwd.clone()?;
+        let cwd = self.shell_cwd.clone().filter(|cwd| !is_remote(cwd))?;
         if let Some((cached_cwd, branch)) = &self.branch_cache {
             if cached_cwd == &cwd {
                 return branch.clone();

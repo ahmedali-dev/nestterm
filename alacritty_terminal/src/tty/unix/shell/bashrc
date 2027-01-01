@@ -2,6 +2,15 @@
 [ -f ~/.bash_profile ] && . ~/.bash_profile || { [ -f ~/.profile ] && . ~/.profile; }
 [ -f ~/.bashrc ] && . ~/.bashrc
 
+# On another computer, over ssh: what came along is not for other programs.
+if [ -n "${NESTTERM_REMOTE-}" ]; then
+    __nestterm_host=@$HOSTNAME
+    export -n NESTTERM_REMOTE NESTTERM_TOKEN
+    unset NESTTERM_SCRIPT
+else
+    __nestterm_host=$HOSTNAME
+fi
+
 # With a prompt of its own, the shell's prompt is shown in the command input.
 # Bash before 4.4 cannot expand it, so there it stays with the output.
 __nestterm_capture=
@@ -28,6 +37,7 @@ fi
 # Tell the terminal which aliases, functions and programs exist here.
 __nestterm_seen=
 __nestterm_info() {
+    [ -n "${NESTTERM_REMOTE-}" ] && return
     local now="$PATH|$(alias)|$(compgen -A function)"
     [ "$now" = "$__nestterm_seen" ] && return
     __nestterm_seen=$now
@@ -54,7 +64,7 @@ __nestterm_prompt() {
     __nestterm_info
     printf '\033]133;D;%s;nestterm=%s\007' "$s" "$NESTTERM_TOKEN"
     printf '\033]133;A;%snestterm=%s\007' "$__nestterm_kind" "$NESTTERM_TOKEN"
-    printf '\033]7;file://%s%s?nestterm=%s&sh=%s\007' "$HOSTNAME" "$PWD" "$NESTTERM_TOKEN" "$$"
+    printf '\033]7;file://%s%s?nestterm=%s&sh=%s\007' "$__nestterm_host" "$PWD" "$NESTTERM_TOKEN" "$$"
     return $s
 }
 # Send the prompt to the input, as it looks after exit status $1.
@@ -110,7 +120,7 @@ fi
 PS0=$'\033]133;C;nestterm='"$NESTTERM_TOKEN"$'\007'"${PS0-}"'${__nestterm_waiting:0:$((__nestterm_waiting=0))}'
 
 # A `fish` typed here gets command blocks and the NestTerm input too.
-if ! declare -F fish >/dev/null && ! alias fish >/dev/null 2>&1; then
+if [ -z "${NESTTERM_REMOTE-}" ] && ! declare -F fish >/dev/null && ! alias fish >/dev/null 2>&1; then
     function fish {
         if [[ $# -eq 0 && -t 0 && -t 1 ]]; then
             command fish -C "source '$HOME/.cache/nestterm/integration.fish'"
@@ -118,4 +128,10 @@ if ! declare -F fish >/dev/null && ! alias fish >/dev/null 2>&1; then
             command fish "$@"
         fi
     }
+fi
+
+# An `ssh` login can have command blocks as well, after asking.
+if [[ -z ${NESTTERM_REMOTE-} ]] && ! declare -F ssh >/dev/null && ! alias ssh >/dev/null 2>&1 && [[ -f $HOME/.cache/nestterm/ssh.sh ]]; then
+    . "$HOME/.cache/nestterm/ssh.sh"
+    function ssh { __nestterm_ssh "$@"; }
 fi

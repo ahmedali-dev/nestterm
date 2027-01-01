@@ -38,8 +38,15 @@ pub static FIND_CASE: Switch = Switch::new("find_case", false);
 pub static FIND_REGEX: Switch = Switch::new("find_regex", true);
 /// Whether the desktop is told when a long command ends out of sight.
 pub static NOTIFY: Switch = Switch::new("notify", false);
+/// Whether what looks like a password or token is covered on screen.
+pub static HIDE_SECRETS: Switch = Switch::new("hide_secrets", false);
 /// Whether the theme follows the system between light and dark.
 pub static FOLLOW_SYSTEM: Switch = Switch::new("follow_system", false);
+
+/// A command as it may be shown.
+pub fn covered(command: &str) -> String {
+    if HIDE_SECRETS.get() { super::secrets::mask(command) } else { command.into() }
+}
 
 impl Switch {
     pub fn is_default(&self) -> bool {

@@ -30,15 +30,25 @@ def win():
         if X.XGetWindowAttributes(d,ch[i],C.byref(a)) and a.map==2 and a.w>100:return ch[i]
 def sync():X.XSync(d,0)
 def code(sym,down):T.XTestFakeKeyEvent(d,X.XKeysymToKeycode(d,sym),down,0);sync()
-N={'comma':0x2c,'period':0x2e,'page_up':0xff55,'page_down':0xff56,'home':0xff50,'end':0xff57,'back':0xff08,'ctrl':0xffe3,'shift':0xffe1,'alt':0xffe9,'enter':0xff0d,'right':0xff53,'left':0xff51,'up':0xff52,'down':0xff54,'esc':0xff1b,'tab':0xff09,'space':0x20}
+N={'return':0xff0d,'comma':0x2c,'period':0x2e,'page_up':0xff55,'page_down':0xff56,'home':0xff50,'end':0xff57,'back':0xff08,'ctrl':0xffe3,'shift':0xffe1,'alt':0xffe9,'enter':0xff0d,'right':0xff53,'left':0xff51,'up':0xff52,'down':0xff54,'esc':0xff1b,'tab':0xff09,'space':0x20}
 def key(combo):
     *m,k=combo.split('+');ks=N.get(k) or ord(k)
     for x in m:code(N[x],1)
     code(ks,1);code(ks,0)
     for x in reversed(m):code(N[x],0)
     time.sleep(.05)
+X.XChangeKeyboardMapping.argtypes=[C.c_void_p,C.c_int,C.c_int,C.c_void_p,C.c_int]
+X.XDisplayKeycodes.argtypes=[C.c_void_p,C.c_void_p,C.c_void_p]
+spare={}
+def borrow(ks):
+    # A letter without a key gets one of the last, unused keys.
+    if ks not in spare:
+        spare[ks]=247-len(spare);X.XChangeKeyboardMapping(d,spare[ks],2,(C.c_ulong*2)(ks,ks),1);sync();time.sleep(.15)
+    return spare[ks]
 def typ(s,gap=.012):
     for c in s:
+        if ord(c)>255:
+            kc=borrow(0x1000000+ord(c));T.XTestFakeKeyEvent(d,kc,1,0);T.XTestFakeKeyEvent(d,kc,0,0);sync();time.sleep(.03);continue
         ks=ord(c);kc=X.XKeysymToKeycode(d,ks);sh=X.XkbKeycodeToKeysym(d,kc,0,0)!=ks
         if sh:code(N['shift'],1)
         T.XTestFakeKeyEvent(d,kc,1,0);T.XTestFakeKeyEvent(d,kc,0,0);sync()

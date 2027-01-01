@@ -853,13 +853,17 @@ impl WindowContext {
             });
             blocks.collect()
         };
+        // Folders on other computers cannot be opened here.
+        let here = |folder: &Option<String>| {
+            folder.clone().filter(|folder| !crate::display::is_remote(folder))
+        };
         let saved = |tab: &Session| session::Tab {
-            folder: tab.view.shell_cwd.clone(),
+            folder: here(&tab.view.shell_cwd),
             name: tab.view.tab_name.clone(),
             output: output(&tab.shell.terminal),
         };
         let shown = session::Tab {
-            folder: self.display.shell_cwd.clone(),
+            folder: here(&self.display.shell_cwd),
             name: self.display.tab_name.clone(),
             output: output(&self.terminal),
         };
@@ -889,7 +893,7 @@ impl WindowContext {
         }
         let saved = self.saved_tabs(false);
         // A new shell has not told its folder yet.
-        if let Some(keeper) = self.keeper.as_mut().filter(|_| saved.tabs[saved.active].folder.is_some())
+        if let Some(keeper) = self.keeper.as_mut().filter(|_| self.display.shell_cwd.is_some())
         {
             keeper.save(saved);
         }

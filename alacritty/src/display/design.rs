@@ -133,7 +133,10 @@ pub fn chars_before(text: &str, column: usize) -> usize {
 
 /// One item for each cell: the renderer expects a blank after a wide letter.
 pub fn cells(text: &str) -> impl Iterator<Item = char> + '_ {
-    text.chars().flat_map(|c| {
+    let turned = super::bidi::text(text);
+    let plain = if turned.is_some() { "" } else { text };
+    let turned: Vec<char> = turned.iter().flat_map(|text| text.chars()).collect();
+    plain.chars().chain(turned).flat_map(|c| {
         let second = (c.width() == Some(2)).then_some(' ');
         (c.width() != Some(0)).then_some(c).into_iter().chain(second)
     })

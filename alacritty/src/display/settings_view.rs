@@ -14,6 +14,7 @@ pub(super) fn switch_of(row: settings_panel::Row) -> Option<&'static learn::Swit
         Row::HiddenFiles => &learn::HIDDEN_FILES,
         Row::FollowSystem => &learn::FOLLOW_SYSTEM,
         Row::Notify => &learn::NOTIFY,
+        Row::HideSecrets => &learn::HIDE_SECRETS,
         _ => return None,
     })
 }
@@ -589,6 +590,7 @@ impl Display {
             | Row::Ghost
             | Row::HiddenFiles
             | Row::Notify
+            | Row::HideSecrets
             | Row::FollowSystem => {
                 let Some(switch) = switch_of(row) else { return };
                 switch.set(!switch.get());

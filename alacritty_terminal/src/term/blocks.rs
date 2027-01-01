@@ -39,6 +39,9 @@ pub const MAX_GAP: u8 = 14;
 
 /// The branch of the repository holding `dir`, or a short hash when detached.
 pub fn git_branch(dir: &str) -> Option<String> {
+    if is_remote(dir) {
+        return None;
+    }
     std::path::Path::new(dir).ancestors().find_map(|dir| {
         let mut git = dir.join(".git");
         // Worktrees and submodules have a file here which names the real folder.
@@ -53,6 +56,22 @@ pub fn git_branch(dir: &str) -> Option<String> {
             None => head.chars().take(7).collect(),
         })
     })
+}
+
+/// Whether a folder is on another computer: `host:/folder`. A single letter in
+/// front of the colon is a drive.
+pub fn is_remote(folder: &str) -> bool {
+    folder.split_once(":/").is_some_and(|(host, _)| host.len() > 1 && !host.contains('/'))
+}
+
+/// The folder in a shell's report, which starts after `file://`. An `@` in front
+/// of the host says that it is another computer.
+pub fn mark_folder(url: &str) -> String {
+    let path = &url[url.find('/').unwrap_or(url.len())..];
+    match url.strip_prefix('@') {
+        Some(rest) => format!("{}:{path}", rest.split('/').next().unwrap_or_default()),
+        None => path.into(),
+    }
 }
 
 /// A non-empty block that is at least partly visible.

@@ -1,0 +1,43 @@
+set hide_secrets=on
+run printf 'ملف جديد: السلام عليكم 2027\nabc مرحبا def\nAPI_TOKEN=abcd1234efgh5678\n'
+type echo "السلام عليكم" مرحبا
+sleep .4
+shot 1
+key ctrl+c
+sleep .3
+key ctrl+shift+p
+type save this
+key return
+sleep .3
+type greet
+key return
+sleep .3
+type echo {{word}} {{count=3}}
+key ctrl+shift+p
+type save this
+key return
+sleep .3
+type count words
+sleep .3
+shot 2
+key return
+sleep .3
+key esc
+key esc
+key ctrl+shift+p
+type saved
+sleep .4
+shot 3
+key return
+sleep .4
+shot 4
+key ctrl+u
+key ctrl+shift+p
+type count words
+key enter
+sleep .4
+shot 5
+type hi
+key enter
+sleep .6
+shot 6

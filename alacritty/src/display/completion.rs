@@ -225,6 +225,8 @@ pub fn palette_actions() -> Vec<(String, &'static str, String)> {
         ("Select last block".to_string(), "blocks", "Then Enter lists what it can do".to_string()),
         ("Clear history".to_string(), "action", "Clear scrollback".to_string()),
         ("Forget typed commands".to_string(), "action", "Empty the saved history".to_string()),
+        ("Save this command".to_string(), "saved", "Or the last one, under a name".to_string()),
+        ("Edit saved commands".to_string(), "saved", "Change or remove them".to_string()),
         ("Search history".to_string(), "action", "Find an earlier command".to_string()),
         ("Toggle command input".to_string(), "action", "Show or hide the editor".to_string()),
         ("Copy last command".to_string(), "action", "Copy the latest command".to_string()),
@@ -327,6 +329,18 @@ pub fn completion_candidates_in(
     let push = |out: &mut Vec<(String, &'static str, String)>, cand: String, kind: &'static str| {
         push_desc(out, cand, kind, String::new());
     };
+    // Of another computer, only what was typed there is known.
+    if shell_cwd.is_some_and(is_remote) {
+        let words: Vec<String> = text[..start].split_whitespace().map(String::from).collect();
+        if !command {
+            let earlier = used_words(history, &words);
+            used = complete::by_use(earlier.iter().map(String::as_str));
+        }
+        for name in used.iter().filter(|name| complete::score(name, &word).is_some()) {
+            push(&mut out, name.clone(), "hist");
+        }
+        return ranked(out, &word, &used);
+    }
     if word.starts_with('$') && !word.contains('/') {
         return paths::variables(&word);
     }

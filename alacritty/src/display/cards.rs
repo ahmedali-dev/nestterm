@@ -351,7 +351,7 @@ impl Display {
         self.draw_text_at("↑", size.padding_x(), y, ui.accent);
         let x = size.padding_x() + 2. * cw;
         let room = ((end - x) / cw - 2.).max(0.) as usize;
-        let command = span.command.replace('\n', " ↵ ");
+        let command = super::learn::covered(&span.command).replace('\n', " ↵ ");
         self.draw_text_at(&design::fit(&command, room), x, y, fg);
     }
 

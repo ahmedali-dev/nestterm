@@ -99,3 +99,9 @@ if (( ! $+functions[fish] && ! $+aliases[fish] )); then
         fi
     }
 fi
+
+# An `ssh` login can have command blocks as well, after asking.
+if (( ! $+functions[ssh] && ! $+aliases[ssh] )) && [[ -f $HOME/.cache/nestterm/ssh.sh ]]; then
+    . "$HOME/.cache/nestterm/ssh.sh"
+    function ssh { __nestterm_ssh "$@"; }
+fi

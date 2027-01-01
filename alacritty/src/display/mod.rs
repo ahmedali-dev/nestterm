@@ -70,7 +70,10 @@ pub mod history;
 pub mod icons;
 pub mod cards;
 mod menu;
+pub mod bidi;
+pub mod dress;
 pub mod panes;
+pub mod saved;
 pub mod settings_panel;
 pub mod shape;
 pub mod tabs;
@@ -354,6 +357,11 @@ impl TabView {
     }
 }
 
+/// Whether a folder is on another computer: `host:/folder`.
+pub(crate) fn is_remote(folder: &str) -> bool {
+    alacritty_terminal::term::blocks::is_remote(folder)
+}
+
 fn percent_decode(raw: &str) -> String {
     let raw = raw.as_bytes();
     let mut bytes = Vec::with_capacity(raw.len());
@@ -483,6 +491,8 @@ pub struct Display {
     pub whole: SizeInfo,
     /// The part of the window, without the tabs, which the pane in use has.
     pub pane: Option<panes::Part>,
+    /// Rows of the pane in use with right-to-left text.
+    turned: dress::Rows,
     /// Lines between panes.
     pub dividers: Vec<tabs::Area>,
 
@@ -793,6 +803,7 @@ impl Display {
             whole: size_info,
             pane: None,
             dividers: Vec::new(),
+            turned: Default::default(),
             font_size,
             window,
             pending_renderer_update: Default::default(),
@@ -919,6 +930,24 @@ impl Display {
         swap(&mut self.prompt_cache, &mut pane.prompt_cache);
     }
 
+    /// The character under the pointer, and the side of it in reading order.
+    pub fn cell_under(&self, mouse: &Mouse, display_offset: usize) -> (Point, alacritty_terminal::index::Side) {
+        self.in_reading(mouse.point(&self.size_info, display_offset), mouse.cell_side, display_offset)
+    }
+
+    /// The same for a cell on screen.
+    pub fn in_reading(
+        &self,
+        mut point: Point,
+        side: alacritty_terminal::index::Side,
+        display_offset: usize,
+    ) -> (Point, alacritty_terminal::index::Side) {
+        let line = (point.line.0 + display_offset as i32).max(0) as usize;
+        let (column, side) = dress::under(&self.turned, line, point.column, side);
+        point.column = column;
+        (point, side)
+    }
+
     /// The damage of one terminal says nothing about another.
     pub fn forget_damage(&mut self) {
         let size = self.size_info;
@@ -929,8 +958,21 @@ impl Display {
     /// Follow the shell's integration marks.
     pub fn apply_shell_mark(&mut self, mark: &str) {
         if let Some(url) = mark.strip_prefix("7;file://") {
-            let path = percent_decode(&url[url.find('/').unwrap_or(0)..]);
+            let path = percent_decode(&alacritty_terminal::term::blocks::mark_folder(url));
             let path = path.split('?').next().unwrap_or_default().to_string();
+            if is_remote(&path) {
+                // Nothing known about this computer holds there.
+                let ci = &mut self.command_input;
+                let here = std::mem::take(&mut ci.shell);
+                ci.shell_here.get_or_insert(here);
+                self.shell_cwd = Some(path.clone());
+                ci.cwd = Some(path);
+                self.pending_update.dirty = true;
+                return;
+            }
+            if let Some(here) = self.command_input.shell_here.take() {
+                self.command_input.shell = here;
+            }
             // The shell's aliases and PATH, written when they change.
             let pid = url.split("&sh=").nth(1).and_then(|p| p.parse().ok());
             if let Some(info) = pid.and_then(paths::ShellInfo::take) {

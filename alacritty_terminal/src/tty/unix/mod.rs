@@ -162,6 +162,10 @@ fn prepare_integration(home: &str, shell: &str) -> (Vec<String>, Vec<(String, St
     // Every shell gets this file, so a `fish` started by hand can load it.
     let fish_script = base.join("integration.fish");
     let _ = std::fs::write(&fish_script, include_str!("shell/integration.fish"));
+    // `ssh` sends this one along, whichever shell runs here.
+    let rc = base.join("bashrc");
+    let _ = std::fs::write(&rc, include_str!("shell/bashrc"));
+    let _ = std::fs::write(base.join("ssh.sh"), include_str!("shell/ssh.sh"));
     let preset = base.join("starship.toml");
     let _ = std::fs::write(&preset, include_str!("shell/starship.toml"));
     let mut envs = vec![
@@ -171,8 +175,6 @@ fn prepare_integration(home: &str, shell: &str) -> (Vec<String>, Vec<(String, St
 
     let args = match shell_name(shell) {
         "bash" => {
-            let rc = base.join("bashrc");
-            let _ = std::fs::write(&rc, include_str!("shell/bashrc"));
             vec!["--rcfile".into(), rc.to_string_lossy().into()]
         },
         "zsh" => {

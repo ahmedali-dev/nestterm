@@ -455,6 +455,13 @@ impl RenderableCursor {
     pub fn point(&self) -> Point<usize> {
         self.point
     }
+
+    /// Follow its cell, where the cells of its row have moved.
+    pub fn move_to(&mut self, places: &[usize]) {
+        if let Some(&to) = places.get(self.point.column.0) {
+            self.point.column = alacritty_terminal::index::Column(to);
+        }
+    }
 }
 
 /// Regex hints for keyboard shortcuts.

@@ -78,8 +78,24 @@ pub fn run_palette_action<T: EventListener, A: ActionContext<T>>(ctx: &mut A, ac
         ctx.display().tab_request = Some(TabRequest::Select(number.saturating_sub(1)));
         return;
     }
+    if let Some(name) = action.strip_prefix("Saved: ") {
+        let saved = crate::display::saved::all().into_iter().find(|saved| saved.0 == name);
+        if let Some((_, command)) = saved {
+            ctx.display().command_input.use_saved(&command);
+        }
+        ctx.display().pending_update.dirty = true;
+        return;
+    }
     match action {
         "Rename tab" => ctx.rename_tab(),
+        "Save this command" => {
+            ctx.display().command_input.ask(crate::display::Ask::SaveCommand, String::new());
+        },
+        "Edit saved commands" => {
+            if let Some(path) = crate::display::saved::path().filter(|path| path.exists()) {
+                crate::display::system::open(&path);
+            }
+        },
         "Open settings file" => {
             if let Some(dir) = alacritty_terminal::settings::directory() {
                 crate::display::system::open(&dir.join("settings"));
@@ -265,7 +281,10 @@ pub trait ActionContext<T: EventListener> {
     fn tab_bar_press(&mut self, _button: MouseButton) -> bool {
         false
     }
-    /// Whether the command input is on screen and takes clicks.
+    /// The character drawn in a cell, and the side of it in reading order.
+    fn in_reading(&self, point: Point, side: Side, _display_offset: usize) -> (Point, Side) {
+        (point, side)
+    }
     /// Whether the command palette covers the window.
     fn palette_open(&mut self) -> bool {
         false
@@ -706,7 +725,8 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
         if (lmb_pressed || rmb_pressed)
             && (self.ctx.modifiers().state().shift_key() || !self.ctx.mouse_mode())
         {
-            self.ctx.update_selection(point, cell_side);
+            let (point, side) = self.cell_under();
+            self.ctx.update_selection(point, side);
         } else if cell_changed
             && self.ctx.terminal().mode().intersects(TermMode::MOUSE_MOTION | TermMode::MOUSE_DRAG)
         {
@@ -858,8 +878,7 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
             };
 
             // Load mouse point, treating message bar and padding as the closest cell.
-            let display_offset = self.ctx.terminal().grid().display_offset();
-            let point = self.ctx.mouse().point(&self.ctx.size_info(), display_offset);
+            let point = self.cell_under().0;
 
             if let MouseButton::Left = button {
                 self.on_left_click(point)
@@ -867,9 +886,18 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
         }
     }
 
+    /// The character under the pointer, also in right-to-left text.
+    fn cell_under(&mut self) -> (Point, Side) {
+        let display_offset = self.ctx.terminal().grid().display_offset();
+        let size = self.ctx.size_info();
+        let mouse = self.ctx.mouse();
+        let (point, side) = (mouse.point(&size, display_offset), mouse.cell_side);
+        self.ctx.in_reading(point, side, display_offset)
+    }
+
     /// Handle left click selection and vi mode cursor movement.
     fn on_left_click(&mut self, point: Point) {
-        let side = self.ctx.mouse().cell_side;
+        let side = self.cell_under().1;
         let control = self.ctx.modifiers().state().control_key();
 
         match self.ctx.mouse().click_state {
@@ -1465,8 +1493,7 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
 
     /// Icon state of the cursor.
     fn cursor_state(&mut self) -> CursorIcon {
-        let display_offset = self.ctx.terminal().grid().display_offset();
-        let point = self.ctx.mouse().point(&self.ctx.size_info(), display_offset);
+        let point = self.cell_under().0;
         let hyperlink = self.ctx.terminal().grid()[point].hyperlink();
 
         // Function to check if mouse is on top of a hint.

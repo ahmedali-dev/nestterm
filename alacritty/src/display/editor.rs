@@ -9,6 +9,8 @@ pub enum Ask {
     TabName,
     /// Show only the lines of a block which contain the answer.
     Filter(u64),
+    /// A name for the command in the input, or else the last one.
+    SaveCommand,
 }
 
 impl Ask {
@@ -17,6 +19,7 @@ impl Ask {
         match self {
             Self::TabName => "Name of this tab",
             Self::Filter(_) => "Show only lines with…",
+            Self::SaveCommand => "Name for this command",
         }
     }
 
@@ -24,6 +27,7 @@ impl Ask {
         match self {
             Self::TabName => "An empty name shows the folder again",
             Self::Filter(_) => "Capitals make no difference. “Show all output” brings the rest back",
+            Self::SaveCommand => "Parts like {{host}} or {{port=22}} are asked for on every use",
         }
     }
 }
@@ -37,6 +41,10 @@ pub struct CommandInput {
     /// Columns the shell's prompt takes in front of the command, as drawn.
     pub text_col: usize,
     pub active: bool,
+    /// What is known about the shell here, while `ssh` shows one elsewhere.
+    pub shell_here: Option<std::sync::Arc<paths::ShellInfo>>,
+    /// The text is a saved command with fields.
+    pub filling: bool,
     pub text: String,
     pub history: Vec<String>,
     pub hist_idx: Option<usize>,
@@ -458,6 +466,10 @@ impl CommandInput {
     pub fn index_at_cell(&self, line: usize, column: usize) -> usize {
         let line = line.min(self.line_count() - 1);
         let text = self.text.split('\n').nth(line).unwrap_or_default();
+        let chars: Vec<char> = text.chars().collect();
+        if let Some(index) = bidi::index_at(&chars, column) {
+            return self.index_at(line, index);
+        }
         self.index_at(line, design::chars_before(text, column))
     }
 
@@ -627,6 +639,41 @@ impl CommandInput {
         self.clear();
         self.insert_text(command);
         self.popup_open = false;
+    }
+
+    /// Put a saved command in the input and go to its first field.
+    pub fn use_saved(&mut self, command: &str) {
+        self.replace(command);
+        self.cursor = 0;
+        self.filling = self.next_field();
+        if !self.filling {
+            self.cursor = self.text.chars().count();
+        }
+    }
+
+    /// Select the next field to fill in, so that typing replaces it.
+    pub fn next_field(&mut self) -> bool {
+        let fields = saved::fields(&self.text);
+        let from = self.selection_range().map_or(self.cursor, |(_, end)| end);
+        let next = fields.iter().find(|field| field.range.start >= from).or(fields.first());
+        let Some(field) = next else { return false };
+        self.sel_anchor = Some(field.range.start);
+        self.cursor = field.range.end;
+        self.close_popup();
+        true
+    }
+
+    /// Before a saved command runs: `false` while a field is still empty, and
+    /// then that field is selected.
+    pub fn fill_fields(&mut self) -> bool {
+        if !std::mem::take(&mut self.filling) {
+            return true;
+        }
+        self.text = saved::filled(&self.text);
+        self.sel_anchor = None;
+        self.cursor = 0;
+        self.filling = self.next_field();
+        !self.filling
     }
 
     /// Begin a command and list what can follow it.
@@ -820,6 +867,10 @@ impl CommandInput {
                 .collect()
         } else {
             let mut actions = palette_actions();
+            let saved = |(name, command): (String, String)| {
+                (format!("Saved: {name}"), "saved", command.replace('\n', " ↵ "))
+            };
+            actions.splice(0..0, saved::all().into_iter().map(saved));
             if self.tabs.len() > 1 {
                 let named = |(i, name): (usize, &String)| {
                     (format!("Go to tab {}: {name}", i + 1), "tabs", String::new())
@@ -910,6 +961,8 @@ impl Default for CommandInput {
             popup_navigated: false,
             popup_dismissed: false,
             view_line: 0,
+            shell_here: None,
+            filling: false,
             palette_open: false,
             palette_query: String::new(),
             tabs: Vec::new(),

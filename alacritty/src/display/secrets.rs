@@ -130,6 +130,28 @@ pub fn find(line: &str) -> Vec<Range<usize>> {
 }
 
 /// `text` with everything which looks secret replaced by dots.
+/// The same, which also knows whether the line is inside a private key.
+pub fn find_in(line: &str, in_key: &mut bool) -> Vec<Range<usize>> {
+    if line.contains(BEGIN) && line.contains("PRIVATE KEY") {
+        *in_key = true;
+        return Vec::new();
+    }
+    if line.contains(END) {
+        *in_key = false;
+        return Vec::new();
+    }
+    if *in_key {
+        // An end which never comes must not cover everything.
+        let text = line.trim_end();
+        let coded = |c: char| c.is_ascii_alphanumeric() || "+/=-:, ".contains(c);
+        if text.chars().all(coded) {
+            return vec![0..text.chars().count()];
+        }
+        *in_key = false;
+    }
+    find(line)
+}
+
 pub fn mask(text: &str) -> String {
     let mut in_key = false;
     let lines: Vec<String> = text
@@ -167,6 +189,18 @@ pub fn mask(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_ends_with_its_text() {
+        let mut in_key = false;
+        assert!(find_in("-----BEGIN OPENSSH PRIVATE KEY-----", &mut in_key).is_empty());
+        assert_eq!(find_in("b3BlbnNzaC1r  ", &mut in_key), [0..12]);
+        assert!(find_in("-----END OPENSSH PRIVATE KEY-----", &mut in_key).is_empty());
+        assert!(!in_key);
+        in_key = true;
+        assert!(find_in("$ ls | wc", &mut in_key).is_empty());
+        assert!(!in_key);
+    }
 
     #[test]
     fn secrets_are_covered() {

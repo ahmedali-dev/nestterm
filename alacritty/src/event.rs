@@ -984,6 +984,10 @@ impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionCon
         true
     }
 
+    fn in_reading(&self, point: Point, side: Side, display_offset: usize) -> (Point, Side) {
+        self.display.in_reading(point, side, display_offset)
+    }
+
     fn rename_tab(&mut self) {
         let name = self.display.tab_name.clone().unwrap_or_default();
         self.display.command_input.ask(crate::display::Ask::TabName, name);
@@ -1068,7 +1072,16 @@ impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionCon
                 self.terminal.filter_block(id, text);
                 self.terminal.show_block(id);
             },
-            Ask::Filter(_) => (),
+            Ask::SaveCommand if !text.is_empty() => {
+                let ci = &self.display.command_input;
+                let typed = Some(&ci.text).filter(|typed| !typed.trim().is_empty());
+                if let Some(command) = typed.or(ci.history.last()) {
+                    if let Err(err) = crate::display::saved::save(text, command) {
+                        log::error!("Could not save the command: {err}");
+                    }
+                }
+            },
+            Ask::Filter(_) | Ask::SaveCommand => (),
         }
         self.display.pending_update.dirty = true;
         *self.dirty = true;
@@ -1112,8 +1125,8 @@ impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionCon
             || self.mouse.right_button_state == ElementState::Pressed
         {
             let display_offset = self.terminal.grid().display_offset();
-            let point = self.mouse.point(&self.size_info(), display_offset);
-            self.update_selection(point, self.mouse.cell_side);
+            let (point, side) = self.display.cell_under(self.mouse, display_offset);
+            self.update_selection(point, side);
         }
 
         // Scrolling inside Vi mode moves the cursor, so start typing.
@@ -1677,9 +1690,7 @@ impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionCon
 
         // Load mouse point, treating message bar and padding as the closest cell.
         let display_offset = self.terminal().grid().display_offset();
-        let point = self.mouse().point(&self.size_info(), display_offset);
-
-        let cell_side = self.mouse().cell_side;
+        let (point, cell_side) = self.display.cell_under(self.mouse, display_offset);
 
         let selection = match &mut self.terminal_mut().selection {
             Some(selection) => selection,
