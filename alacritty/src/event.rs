@@ -272,6 +272,11 @@ impl ApplicationHandler<Event> for Processor {
             info!(target: LOG_TARGET_WINIT, "{event:?}");
         }
 
+        #[cfg(all(feature = "screen-reader", not(any(target_os = "macos", windows))))]
+        if let Some(window_context) = self.windows.get_mut(&window_id) {
+            window_context.display.window.speech_event(&event);
+        }
+
         // Ignore all events we do not care about.
         if Self::skip_window_event(&event) {
             return;

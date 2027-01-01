@@ -38,7 +38,7 @@ impl IpcListener {
         let socket = UnixListener::bind(path)?;
         socket.set_nonblocking(true)?;
 
-        // Register socket path as environment variable for `alacritty msg`.
+        // Register socket path as environment variable for `nestterm msg`.
         unsafe { env::set_var(ALACRITTY_SOCKET_ENV, path.as_os_str()) };
         if options.daemon {
             println!("ALACRITTY_SOCKET={}; export ALACRITTY_SOCKET", path.display());
@@ -152,7 +152,7 @@ fn send_reply_fallible(stream: &mut UnixStream, message: SocketReply) -> IoResul
 /// Directory for the IPC socket file.
 #[cfg(not(target_os = "macos"))]
 pub fn socket_dir() -> PathBuf {
-    xdg::BaseDirectories::with_prefix("alacritty")
+    xdg::BaseDirectories::with_prefix("nestterm")
         .get_runtime_directory()
         .map(ToOwned::to_owned)
         .ok()
@@ -222,13 +222,13 @@ fn find_socket(socket_path: Option<PathBuf>) -> IoResult<UnixStream> {
 #[cfg(not(target_os = "macos"))]
 pub fn socket_prefix() -> String {
     let display = env::var("WAYLAND_DISPLAY").or_else(|_| env::var("DISPLAY")).unwrap_or_default();
-    format!("Alacritty-{}", display.replace('/', "-"))
+    format!("NestTerm-{}", display.replace('/', "-"))
 }
 
 /// File prefix matching all available sockets.
 #[cfg(target_os = "macos")]
 pub fn socket_prefix() -> String {
-    String::from("Alacritty")
+    String::from("NestTerm")
 }
 
 /// IPC socket replies.

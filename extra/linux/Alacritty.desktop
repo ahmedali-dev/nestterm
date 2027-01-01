@@ -1,18 +1,18 @@
 [Desktop Entry]
 Type=Application
-TryExec=alacritty
-Exec=alacritty
+TryExec=nestterm
+Exec=nestterm
 Icon=NestTerm
 Terminal=false
 Categories=System;TerminalEmulator;
 
-Name=Alacritty
+Name=NestTerm
 GenericName=Terminal
-Comment=A fast, cross-platform, OpenGL terminal emulator
+Comment=Terminal with a command editor, blocks and tabs
 StartupNotify=true
-StartupWMClass=Alacritty
+StartupWMClass=NestTerm
 Actions=New;
 
 [Desktop Action New]
 Name=New Terminal
-Exec=alacritty
+Exec=nestterm

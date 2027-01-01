@@ -187,7 +187,7 @@ impl Display {
                 format!("Opened {}", path.display())
             },
             None if which == 0 => "Nothing has been changed yet, so there is no file".into(),
-            None => "You have no alacritty.toml; the defaults are used".into(),
+            None => "You have no nestterm.toml; the defaults are used".into(),
         };
         self.say(message);
     }
@@ -360,7 +360,7 @@ impl Display {
                 current: session::mode() as usize,
             },
             Row::Files => {
-                Control::Buttons(vec!["NestTerm settings".into(), "alacritty.toml".into()])
+                Control::Buttons(vec!["NestTerm settings".into(), "Terminal config".into()])
             },
             // Built-in themes cannot be deleted.
             Row::ThemeActions if theme::is_custom(&self.theme) => {

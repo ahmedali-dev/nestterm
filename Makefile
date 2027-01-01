@@ -1,4 +1,4 @@
-TARGET = alacritty
+TARGET = nestterm
 
 ASSETS_DIR = extra
 RELEASE_DIR = target/release
@@ -9,9 +9,9 @@ MANPAGE-CONFIG-BINDINGS = $(ASSETS_DIR)/man/alacritty-bindings.5.scd
 MANPAGE-ESCAPES = $(ASSETS_DIR)/man/alacritty-escapes.7.scd
 TERMINFO = $(ASSETS_DIR)/alacritty.info
 COMPLETIONS_DIR = $(ASSETS_DIR)/completions
-COMPLETIONS = $(COMPLETIONS_DIR)/_alacritty \
-	$(COMPLETIONS_DIR)/alacritty.bash \
-	$(COMPLETIONS_DIR)/alacritty.fish
+COMPLETIONS = $(COMPLETIONS_DIR)/_nestterm \
+	$(COMPLETIONS_DIR)/nestterm.bash \
+	$(COMPLETIONS_DIR)/nestterm.fish
 
 APP_NAME = Alacritty.app
 APP_TEMPLATE = $(ASSETS_DIR)/osx/$(APP_NAME)
@@ -55,7 +55,7 @@ $(APP_NAME)-%: $(TARGET)-%
 	@scdoc < $(MANPAGE-ESCAPES) | gzip -c > $(APP_EXTRAS_DIR)/alacritty-escapes.7.gz
 	@tic -xe alacritty,alacritty-direct -o $(APP_EXTRAS_DIR) $(TERMINFO)
 	@cp -fRp $(APP_TEMPLATE) $(APP_DIR)
-	@cp -fp $(APP_BINARY) $(APP_BINARY_DIR)
+	@cp -fp $(APP_BINARY) $(APP_BINARY_DIR)/alacritty
 	@cp -fp $(COMPLETIONS) $(APP_COMPLETIONS_DIR)
 	@touch -r "$(APP_BINARY)" "$(APP_DIR)/$(APP_NAME)"
 	@codesign --remove-signature "$(APP_DIR)/$(APP_NAME)"

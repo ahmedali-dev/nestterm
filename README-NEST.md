@@ -18,14 +18,17 @@ Add `--help` to either for the other options.
 
 ```sh
 cargo build --release
-./target/release/alacritty
+./target/release/nestterm
 ```
 
 Optional portable config:
 
 ```sh
-cp extra/nestterm.toml ~/.config/alacritty/alacritty.toml
+cp extra/nestterm.toml ~/.config/nestterm/nestterm.toml
 ```
+
+Without that file, NestTerm reads your `alacritty.toml`. Which setting is kept
+where is explained in [docs/settings.md](docs/settings.md).
 
 ## Shell integration (recommended)
 
@@ -37,11 +40,30 @@ Fish: built in. The app injects integration at spawn (`fish -C ...`),
 hides the fish prompt, and shows the shell theme (user, folder, branch,
 status) inside the command input. No files to copy.
 
-zsh: source `extra/shell-integration/nestterm.zsh` from `.zshrc`.
-bash: source `extra/shell-integration/nestterm.bash` from `.bashrc`.
+zsh and bash: built in as well.
 
-To uninstall, remove those copied files / source lines. The fish prompt
-function prints a simple prompt outside NestTerm.
+## Panes, saved commands, ssh and more
+
+- **Panes**: Ctrl+Shift+D splits to the right and Ctrl+Shift+S down. Ctrl+Alt with
+  an arrow goes to another pane, as does a click. Drag the line between two to
+  resize them. Ctrl+Shift+Enter gives one the whole tab, or back. Ctrl+Shift+W
+  closes the pane first, then the tab. After a restart, panes return as tabs.
+- **Saved commands**: "Save this command" in the palette keeps the command in the
+  input, or the last one, under a name. `{{host}}` in it is a field to fill in, and
+  `{{port=22}}` one with a value. Tab goes to the next field. They are kept in
+  `~/.config/nestterm/commands`.
+- **ssh**: on the first login to a computer, NestTerm asks whether to show blocks
+  there too. It sends its bash script along with the login and writes no file there.
+  This needs bash as the login shell at the other end, and bash or zsh at this one.
+  Your answers are in `~/.config/nestterm/ssh-hosts`; delete a line to be asked again.
+- **Arabic and Hebrew** read from right to left, with joined letters, in the input,
+  the menus and the output. Full-screen programs such as `vi` are left alone. The
+  font needs the Arabic presentation forms, as Noto Sans Arabic has.
+- **Hide secrets** (Settings > Layout, off at first) covers likely passwords and
+  tokens in the output. It knows common forms only, so check before you share your
+  screen. The input shows what you type, and copying takes the real text.
+- **Screen readers** (Linux) get the input, the menus, the settings, and how each
+  command ended.
 
 ## UX
 

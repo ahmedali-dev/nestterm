@@ -53,12 +53,12 @@ if [ "$universal" -eq 1 ]; then
     mkdir -p "$target/release"
     built="$target/release/nestterm-universal"
     lipo -create -output "$built" \
-        "$target/x86_64-apple-darwin/release/alacritty" \
-        "$target/aarch64-apple-darwin/release/alacritty"
+        "$target/x86_64-apple-darwin/release/nestterm" \
+        "$target/aarch64-apple-darwin/release/nestterm"
 else
     say "Building the release binary (the first build takes a while)"
     cargo build --release --locked
-    built="$target/release/alacritty"
+    built="$target/release/nestterm"
 fi
 [ -x "$built" ] || die "no binary at $built"
 

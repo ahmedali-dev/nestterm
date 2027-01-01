@@ -74,6 +74,8 @@ pub mod bidi;
 pub mod dress;
 pub mod panes;
 pub mod saved;
+#[cfg(all(feature = "screen-reader", not(any(target_os = "macos", windows))))]
+pub mod speech;
 pub mod settings_panel;
 pub mod shape;
 pub mod tabs;

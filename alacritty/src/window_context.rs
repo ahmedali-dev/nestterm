@@ -1317,6 +1317,18 @@ impl WindowContext {
             self.display.swap_view(&mut pane.view);
         }
         self.display.finish_frame(scheduler, &self.config);
+        #[cfg(all(feature = "screen-reader", not(any(target_os = "macos", windows))))]
+        {
+            let terminal = &self.terminal;
+            crate::display::window::Window::speak(&mut self.display, || {
+                let terminal = terminal.lock();
+                let newest = terminal.last_blocks(1).pop();
+                let output = newest.and_then(|id| terminal.block_output(id)).unwrap_or_default();
+                // The end matters most.
+                let skip = output.chars().count().saturating_sub(4000);
+                output.chars().skip(skip).collect()
+            });
+        }
 
         self.keep_session();
 

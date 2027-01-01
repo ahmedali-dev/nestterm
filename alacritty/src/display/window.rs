@@ -101,6 +101,10 @@ impl From<crossfont::Error> for Error {
 ///
 /// Wraps the underlying windowing library to provide a stable API in Alacritty.
 pub struct Window {
+    /// The way to a screen reader.
+    #[cfg(all(feature = "screen-reader", not(any(target_os = "macos", windows))))]
+    speech: Option<accesskit_winit::Adapter>,
+
     /// Flag tracking that we have a frame we can draw.
     pub has_frame: bool,
 
@@ -185,6 +189,27 @@ impl Window {
 
         let window = event_loop.create_window(window_attributes)?;
 
+        // This has to happen while the window is still hidden.
+        #[cfg(all(feature = "screen-reader", not(any(target_os = "macos", windows))))]
+        let speech = {
+            use accesskit::{ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler};
+            struct Speech;
+            impl ActivationHandler for Speech {
+                fn request_initial_tree(&mut self) -> Option<accesskit::TreeUpdate> {
+                    Some(super::speech::empty())
+                }
+            }
+            // Everything can be done with the keys.
+            impl ActionHandler for Speech {
+                fn do_action(&mut self, _request: ActionRequest) {}
+            }
+            impl DeactivationHandler for Speech {
+                fn deactivate_accessibility(&mut self) {}
+            }
+            let adapter = accesskit_winit::Adapter::with_direct_handlers;
+            Some(adapter(event_loop, &window, Speech, Speech, Speech))
+        };
+
         // Text cursor.
         let current_mouse_cursor = CursorIcon::Text;
         window.set_cursor(current_mouse_cursor);
@@ -204,6 +229,8 @@ impl Window {
         let is_x11 = matches!(window.window_handle().unwrap().as_raw(), RawWindowHandle::Xlib(_));
 
         Ok(Self {
+            #[cfg(all(feature = "screen-reader", not(any(target_os = "macos", windows))))]
+            speech,
             hold: options.terminal_options.hold,
             requested_redraw: false,
             title: identity.title,
@@ -215,6 +242,23 @@ impl Window {
             is_x11,
             ime_inhibitor: Default::default(),
         })
+    }
+
+    /// Tell a screen reader what is on screen, if one is listening.
+    #[cfg(all(feature = "screen-reader", not(any(target_os = "macos", windows))))]
+    pub fn speak(window: &mut super::Display, output: impl FnOnce() -> String) {
+        if let Some(mut speech) = window.window.speech.take() {
+            speech.update_if_active(|| window.speech(&output()));
+            window.window.speech = Some(speech);
+        }
+    }
+
+    /// Screen readers follow the keyboard from window to window.
+    #[cfg(all(feature = "screen-reader", not(any(target_os = "macos", windows))))]
+    pub fn speech_event(&mut self, event: &winit::event::WindowEvent) {
+        if let Some(speech) = &mut self.speech {
+            speech.process_event(&self.window, event);
+        }
     }
 
     #[inline]

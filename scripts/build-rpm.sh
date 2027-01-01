@@ -34,7 +34,7 @@ else
 fi
 
 cd "$ROOT"
-binary="${CARGO_TARGET_DIR:-$ROOT/target}/release/alacritty"
+binary="${CARGO_TARGET_DIR:-$ROOT/target}/release/nestterm"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' alacritty/Cargo.toml | head -n1)"
 # RPM does not allow "-" in a version; "~" sorts a pre-release before the release.
 version="${version//-/\~}"

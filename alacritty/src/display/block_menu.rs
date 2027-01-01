@@ -27,6 +27,12 @@ pub struct BlockMenu {
 }
 
 impl BlockMenu {
+    /// What is offered, in order.
+    #[cfg(all(feature = "screen-reader", not(any(target_os = "macos", windows))))]
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().map(|entry| entry.1)
+    }
+
     pub fn new(span: &BlockSpan, at: (f32, f32)) -> Self {
         let output = span.folded.is_some() || span.end - span.start >= span.header_rows as i32;
         let several = span.folded.is_some() || (span.exit.is_some() && span.end - span.start > 1);

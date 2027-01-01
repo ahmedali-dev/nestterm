@@ -79,7 +79,7 @@ have="$(rustc --version | awk '{print $2}')"
 say "Building the release binary (the first build takes a while)"
 cd "$ROOT"
 cargo build --release --locked
-built="${CARGO_TARGET_DIR:-$ROOT/target}/release/alacritty"
+built="${CARGO_TARGET_DIR:-$ROOT/target}/release/nestterm"
 [ -x "$built" ] || die "no binary at $built"
 say "Built $built"
 

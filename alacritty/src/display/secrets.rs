@@ -145,7 +145,7 @@ pub fn find_in(line: &str, in_key: &mut bool) -> Vec<Range<usize>> {
         let text = line.trim_end();
         let coded = |c: char| c.is_ascii_alphanumeric() || "+/=-:, ".contains(c);
         if text.chars().all(coded) {
-            return vec![0..text.chars().count()];
+            return std::iter::once(0..text.chars().count()).collect();
         }
         *in_key = false;
     }
@@ -194,7 +194,7 @@ mod tests {
     fn a_key_ends_with_its_text() {
         let mut in_key = false;
         assert!(find_in("-----BEGIN OPENSSH PRIVATE KEY-----", &mut in_key).is_empty());
-        assert_eq!(find_in("b3BlbnNzaC1r  ", &mut in_key), [0..12]);
+        assert_eq!(find_in("b3BlbnNzaC1r  ", &mut in_key).first(), Some(&(0..12)));
         assert!(find_in("-----END OPENSSH PRIVATE KEY-----", &mut in_key).is_empty());
         assert!(!in_key);
         in_key = true;

@@ -253,7 +253,7 @@ cargo build --release --no-default-features --features=wayland
 cargo build --release --no-default-features --features=x11
 ```
 
-If all goes well, this should place a binary at `target/release/alacritty`.
+If all goes well, this should place a binary at `target/release/nestterm`.
 
 ### macOS
 
@@ -304,7 +304,7 @@ Many Linux and BSD distributions support desktop entries for adding applications
 to system menus. This will install the desktop entry for Alacritty:
 
 ```sh
-sudo cp target/release/alacritty /usr/local/bin # or anywhere else in $PATH
+sudo cp target/release/nestterm /usr/local/bin # or anywhere else in $PATH
 sudo cp extra/logo/nestterm/nestterm.svg /usr/share/pixmaps/NestTerm.svg
 sudo desktop-file-install extra/linux/Alacritty.desktop
 sudo update-desktop-database

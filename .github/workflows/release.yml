@@ -52,7 +52,7 @@ jobs:
         run: cargo build --release
       - name: Upload portable executable
         run: |
-          cp ./target/release/alacritty.exe ./Alacritty-${GITHUB_REF##*/}-${{ matrix.arch }}-portable.exe
+          cp ./target/release/nestterm.exe ./Alacritty-${GITHUB_REF##*/}-${{ matrix.arch }}-portable.exe
           ./.github/workflows/upload_asset.sh \
             ./Alacritty-${GITHUB_REF##*/}-${{ matrix.arch }}-portable.exe $GITHUB_TOKEN
       - name: Install WiX
@@ -95,8 +95,8 @@ jobs:
           ./.github/workflows/upload_asset.sh ./alacritty.5.gz $GITHUB_TOKEN
           ./.github/workflows/upload_asset.sh ./alacritty-bindings.5.gz $GITHUB_TOKEN
           ./.github/workflows/upload_asset.sh ./alacritty-escapes.7.gz $GITHUB_TOKEN
-          ./.github/workflows/upload_asset.sh ./extra/completions/alacritty.bash $GITHUB_TOKEN
-          ./.github/workflows/upload_asset.sh ./extra/completions/alacritty.fish $GITHUB_TOKEN
-          ./.github/workflows/upload_asset.sh ./extra/completions/_alacritty $GITHUB_TOKEN
+          ./.github/workflows/upload_asset.sh ./extra/completions/nestterm.bash $GITHUB_TOKEN
+          ./.github/workflows/upload_asset.sh ./extra/completions/nestterm.fish $GITHUB_TOKEN
+          ./.github/workflows/upload_asset.sh ./extra/completions/_nestterm $GITHUB_TOKEN
           ./.github/workflows/upload_asset.sh ./extra/linux/Alacritty.desktop $GITHUB_TOKEN
           ./.github/workflows/upload_asset.sh ./extra/alacritty.info $GITHUB_TOKEN

@@ -9,7 +9,7 @@
 # Needs mutter, Xwayland, ImageMagick, git and zsh.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-bin=$here/../target/release/alacritty out=$PWD/screenshots
+bin=$here/../target/release/nestterm out=$PWD/screenshots
 while getopts b:o: opt; do
     case $opt in b) bin=$OPTARG ;; o) out=$OPTARG ;; *) exit 2 ;; esac
 done

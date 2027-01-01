@@ -220,7 +220,7 @@ pub fn deserialize_config(path: &Path, warn_pruned: bool) -> Result<Value> {
     let extension = path.extension().unwrap_or_default();
     if (extension == "yaml" || extension == "yml") && !contents.trim().is_empty() {
         warn!(
-            "YAML config {path:?} is deprecated, please migrate to TOML using `alacritty migrate`"
+            "YAML config {path:?} is deprecated, please migrate to TOML using `nestterm migrate`"
         );
 
         let mut value: serde_yaml::Value = serde_yaml::from_str(&contents)?;
@@ -364,43 +364,45 @@ fn prune_yaml_nulls(value: &mut serde_yaml::Value, warn_pruned: bool) {
 /// Get the location of the first found default config file paths
 /// according to the following order:
 ///
-/// 1. $XDG_CONFIG_HOME/alacritty/alacritty.toml
-/// 2. $XDG_CONFIG_HOME/alacritty.toml
-/// 3. $HOME/.config/alacritty/alacritty.toml
-/// 4. $HOME/.alacritty.toml
-/// 5. /etc/alacritty/alacritty.toml
+/// 1. $XDG_CONFIG_HOME/nestterm/nestterm.toml
+/// 2. /etc/nestterm/nestterm.toml
+///
+/// Without one of its own, NestTerm reads the config of Alacritty:
+///
+/// 3. $XDG_CONFIG_HOME/alacritty/alacritty.toml
+/// 4. $XDG_CONFIG_HOME/alacritty.toml
+/// 5. $HOME/.config/alacritty/alacritty.toml
+/// 6. $HOME/.alacritty.toml
+/// 7. /etc/alacritty/alacritty.toml
 #[cfg(not(windows))]
 pub fn installed_config(suffix: &str) -> Option<PathBuf> {
+    let own_name = format!("nestterm.{suffix}");
     let file_name = format!("alacritty.{suffix}");
+    let home = env::var_os("HOME").map(PathBuf::from);
+    let in_home = |path: &str| home.as_ref().map(|home| home.join(path));
 
     // Try using XDG location by default.
-    xdg::BaseDirectories::with_prefix("alacritty")
-        .find_config_file(&file_name)
+    xdg::BaseDirectories::with_prefix("nestterm")
+        .find_config_file(&own_name)
+        .or_else(|| existing(in_home(".config/nestterm")?.join(&own_name)))
+        .or_else(|| existing(PathBuf::from("/etc/nestterm").join(&own_name)))
+        .or_else(|| xdg::BaseDirectories::with_prefix("alacritty").find_config_file(&file_name))
         .or_else(|| xdg::BaseDirectories::new().find_config_file(&file_name))
-        .or_else(|| {
-            if let Ok(home) = env::var("HOME") {
-                // Fallback path: $HOME/.config/alacritty/alacritty.toml.
-                let fallback = PathBuf::from(&home).join(".config/alacritty").join(&file_name);
-                if fallback.exists() {
-                    return Some(fallback);
-                }
-                // Fallback path: $HOME/.alacritty.toml.
-                let hidden_name = format!(".{file_name}");
-                let fallback = PathBuf::from(&home).join(hidden_name);
-                if fallback.exists() {
-                    return Some(fallback);
-                }
-            }
-
-            let fallback = PathBuf::from("/etc/alacritty").join(&file_name);
-            fallback.exists().then_some(fallback)
-        })
+        .or_else(|| existing(in_home(".config/alacritty")?.join(&file_name)))
+        .or_else(|| existing(in_home(&format!(".{file_name}"))?))
+        .or_else(|| existing(PathBuf::from("/etc/alacritty").join(&file_name)))
 }
 
 #[cfg(windows)]
 pub fn installed_config(suffix: &str) -> Option<PathBuf> {
-    let file_name = format!("alacritty.{suffix}");
-    dirs::config_dir().map(|path| path.join("alacritty").join(file_name)).filter(|new| new.exists())
+    let dir = dirs::config_dir()?;
+    existing(dir.join("nestterm").join(format!("nestterm.{suffix}")))
+        .or_else(|| existing(dir.join("alacritty").join(format!("alacritty.{suffix}"))))
+}
+
+/// `path`, if there is something.
+fn existing(path: PathBuf) -> Option<PathBuf> {
+    path.exists().then_some(path)
 }
 
 #[cfg(test)]

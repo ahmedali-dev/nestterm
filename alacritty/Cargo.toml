@@ -10,6 +10,11 @@ repository = "https://github.com/alacritty/alacritty"
 edition.workspace = true
 rust-version.workspace = true
 
+# The package keeps its name, so that changes of Alacritty are easy to take over.
+[[bin]]
+name = "nestterm"
+path = "src/main.rs"
+
 [dependencies.alacritty_terminal]
 path = "../alacritty_terminal"
 version = "0.26.1-dev"
@@ -45,6 +50,11 @@ toml.workspace = true
 toml_edit.workspace = true
 unicode-width = "0.2.0"
 winit = { version = "0.30.9", default-features = false, features = ["rwh_06", "serde"] }
+
+# Tried on Linux only, so the other systems do without it for now.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly"))'.dependencies]
+accesskit = { version = "0.25.2", optional = true }
+accesskit_winit = { version = "0.34.2", default-features = false, features = ["accesskit_unix", "async-io", "rwh_06"], optional = true }
 
 [build-dependencies]
 gl_generator = "0.14.0"
@@ -90,7 +100,8 @@ windows-sys = { version = "0.59", features = [
 embed-resource = "3.0.2"
 
 [features]
-default = ["wayland", "x11"]
+default = ["wayland", "x11", "screen-reader"]
+screen-reader = ["dep:accesskit", "dep:accesskit_winit"]
 x11 = [
     "copypasta/x11",
     "winit/x11",
