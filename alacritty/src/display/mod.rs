@@ -79,6 +79,7 @@ pub mod shells;
 mod shell_prompt;
 pub mod learn;
 pub mod lookup;
+pub mod secrets;
 pub mod sources;
 pub mod system;
 pub mod theme;

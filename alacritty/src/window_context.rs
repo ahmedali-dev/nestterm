@@ -6,6 +6,7 @@ use std::io::Write;
 use std::mem;
 #[cfg(not(windows))]
 use std::os::unix::io::{AsRawFd, RawFd};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -30,8 +31,9 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::tty;
+use alacritty_terminal::vte::ansi;
 
-use crate::display::CloseTarget;
+use crate::display::{CloseTarget, history};
 use crate::display::settings_panel::{Page, Row};
 use crate::display::tabs::TabState;
 use crate::cli::{ParsedOptions, WindowOptions};
@@ -48,7 +50,7 @@ use crate::event::{EventType,
 use crate::logging::LOG_TARGET_IPC_CONFIG;
 use crate::message_bar::MessageBuffer;
 use crate::scheduler::{Scheduler, TimerId, Topic};
-use crate::{input, renderer};
+use crate::{input, renderer, session};
 
 /// Event context for one individual Alacritty window.
 pub struct WindowContext {
@@ -80,6 +82,10 @@ pub struct WindowContext {
     next_tab_id: u64,
     /// Lets background work report to the event loop.
     proxy: Option<EventLoopProxy<Event>>,
+    /// Remembers the tabs for the next start.
+    keeper: Option<session::Keeper>,
+    /// Whether this window's tabs are worth remembering, still.
+    remembered: bool,
 }
 
 /// A shell and its terminal.
@@ -153,7 +159,48 @@ impl WindowContext {
 
         let display = Display::new(window, gl_context, &config, false)?;
 
-        Self::new(display, config, options, proxy)
+        // A window asked for a command or a folder gets just that.
+        let terminal = &options.terminal_options;
+        let plain = terminal.command().is_none() && terminal.working_directory.is_none();
+        let Some((saved, when)) = plain.then(session::take).flatten() else {
+            return Self::new(display, config, options, proxy, "");
+        };
+
+        let now = std::time::SystemTime::now();
+        let when = history::ago(now.duration_since(when).map_or(0, |since| since.as_secs()));
+        let replay = |tab: &session::Tab| match tab.output.as_str() {
+            "" => String::new(),
+            output => session::replay(output, &when),
+        };
+        // Folders may have gone in the meantime.
+        let folder = |tab: &session::Tab| {
+            tab.folder.as_ref().map(PathBuf::from).filter(|folder| folder.is_dir())
+        };
+        let fixed = config.pty_config().working_directory.is_some();
+        let first = &saved.tabs[0];
+        options.terminal_options.working_directory = folder(first);
+        let mut context = Self::new(display, config, options, proxy.clone(), &replay(first))?;
+        context.display.tab_name = first.name.clone();
+        for tab in &saved.tabs[1..] {
+            context.open_tab(&proxy, None, folder(tab), &replay(tab));
+            context.display.tab_name = tab.name.clone();
+        }
+        // Started in a folder of its own, which is then what is wanted.
+        let here = std::env::current_dir().ok().filter(|here| {
+            let home = crate::display::home_dir();
+            !fixed && *here != home && here.parent().is_some()
+        });
+        match here {
+            Some(here) => {
+                let at = saved.tabs.iter().position(|tab| folder(tab).as_ref() == Some(&here));
+                match at {
+                    Some(at) => context.select_tab(at),
+                    None => context.open_tab(&proxy, None, Some(here), ""),
+                }
+            },
+            None => context.select_tab(saved.active),
+        }
+        Ok(context)
     }
 
     /// Create additional context with the graphics platform other windows are using.
@@ -193,7 +240,7 @@ impl WindowContext {
 
         let display = Display::new(window, gl_context, &config, tabbed)?;
 
-        let mut window_context = Self::new(display, config, options, proxy)?;
+        let mut window_context = Self::new(display, config, options, proxy, "")?;
 
         // Set the config overrides at startup.
         //
@@ -209,7 +256,9 @@ impl WindowContext {
         config: Rc<UiConfig>,
         options: WindowOptions,
         proxy: EventLoopProxy<Event>,
+        before: &str,
     ) -> Result<Self, Box<dyn Error>> {
+        let remembered = options.terminal_options.command().is_none();
         let mut pty_config = config.pty_config();
         options.terminal_options.override_pty_config(&mut pty_config);
 
@@ -223,7 +272,7 @@ impl WindowContext {
 
         let own_proxy = Some(proxy.clone());
         let event_proxy = EventProxy::new(proxy, display.window.id(), 0);
-        let shell = Self::spawn_shell(&display, &config, &pty_config, event_proxy.clone())?;
+        let shell = Self::spawn_shell(&display, &config, &pty_config, event_proxy.clone(), before)?;
 
         // Start cursor blinking, in case `Focused` isn't sent on startup.
         if config.cursor.style().blinking {
@@ -246,6 +295,8 @@ impl WindowContext {
             tab_id: 0,
             next_tab_id: 1,
             proxy: own_proxy,
+            keeper: None,
+            remembered,
             cursor_blink_timed_out: Default::default(),
             prev_bell_cmd: Default::default(),
             inline_search_state: Default::default(),
@@ -267,13 +318,20 @@ impl WindowContext {
         config: &UiConfig,
         pty_config: &tty::Options,
         event_proxy: EventProxy,
+        before: &str,
     ) -> Result<Shell, Box<dyn Error>> {
         // Create the terminal.
         //
         // This object contains all of the state about what's being displayed. It's
         // wrapped in a clonable mutex since both the I/O loop and display need to
         // access it.
-        let terminal = Term::new(config.term_options(), &display.size_info, event_proxy.clone());
+        let mut terminal =
+            Term::new(config.term_options(), &display.size_info, event_proxy.clone());
+        // Text above whatever the shell prints.
+        if !before.is_empty() {
+            let mut parser: ansi::Processor = ansi::Processor::new();
+            parser.advance(&mut terminal, before.as_bytes());
+        }
         let terminal = Arc::new(FairMutex::new(terminal));
 
         // Create the PTY.
@@ -368,10 +426,24 @@ impl WindowContext {
     }
 
     fn new_tab(&mut self, proxy: &EventLoopProxy<Event>, shell: Option<String>) {
-        let mut pty_config = self.config.pty_config();
         #[cfg(not(windows))]
-        if let Ok(path) = alacritty_terminal::tty::foreground_process_path(self.master_fd, self.shell_pid) {
-            pty_config.working_directory = Some(path);
+        let folder = tty::foreground_process_path(self.master_fd, self.shell_pid).ok();
+        #[cfg(windows)]
+        let folder = None;
+        self.open_tab(proxy, shell, folder, "");
+    }
+
+    /// A new tab right after the one on screen, with `before` above its prompt.
+    fn open_tab(
+        &mut self,
+        proxy: &EventLoopProxy<Event>,
+        shell: Option<String>,
+        folder: Option<PathBuf>,
+        before: &str,
+    ) {
+        let mut pty_config = self.config.pty_config();
+        if folder.is_some() {
+            pty_config.working_directory = folder;
         }
         let cwd = pty_config.working_directory.as_ref().map(|p| p.to_string_lossy().into_owned());
         if let Some(shell) = shell {
@@ -380,7 +452,9 @@ impl WindowContext {
 
         let id = self.next_tab_id;
         let event_proxy = EventProxy::new(proxy.clone(), self.display.window.id(), id);
-        let shell = match Self::spawn_shell(&self.display, &self.config, &pty_config, event_proxy) {
+        let shell =
+            Self::spawn_shell(&self.display, &self.config, &pty_config, event_proxy, before);
+        let shell = match shell {
             Ok(shell) => shell,
             Err(err) => {
                 log::error!("Could not open tab: {err}");
@@ -483,7 +557,66 @@ impl WindowContext {
         true
     }
 
+    /// The tabs as they are now, in bar order.
+    fn saved_tabs(&self, with_output: bool) -> session::Saved {
+        let output = |terminal: &FairMutex<Term<EventProxy>>| {
+            if !with_output {
+                return String::new();
+            }
+            let terminal = terminal.lock();
+            let blocks = terminal.last_blocks(session::BLOCKS).into_iter().filter_map(|id| {
+                let command = terminal.block_command(id)?;
+                let output = terminal.block_output(id).unwrap_or_default();
+                // The same commands are kept out of the history.
+                (!command.starts_with(' ')).then(|| session::block_text(&command, &output))
+            });
+            blocks.collect()
+        };
+        let mut tabs: Vec<session::Tab> = self
+            .background
+            .iter()
+            .map(|tab| session::Tab {
+                folder: tab.view.shell_cwd.clone(),
+                name: tab.view.tab_name.clone(),
+                output: output(&tab.shell.terminal),
+            })
+            .collect();
+        let shown = session::Tab {
+            folder: self.display.shell_cwd.clone(),
+            name: self.display.tab_name.clone(),
+            output: output(&self.terminal),
+        };
+        tabs.insert(self.active_tab, shown);
+        session::Saved { tabs, active: self.active_tab }
+    }
+
+    /// Note which tabs are open, in case there is no time for it later.
+    fn keep_session(&mut self) {
+        if !self.remembered || session::mode() == session::Restore::Off {
+            self.keeper = None;
+            return;
+        }
+        if self.keeper.is_none() {
+            self.keeper = session::Keeper::new(self.display.window.id().into());
+        }
+        let saved = self.saved_tabs(false);
+        // A new shell has not told its folder yet.
+        if let Some(keeper) = self.keeper.as_mut().filter(|_| saved.tabs[saved.active].folder.is_some())
+        {
+            keeper.save(saved);
+        }
+    }
+
+    /// Save everything for the next start. The window is about to close.
+    pub fn end_session(&mut self) {
+        if let Some(mut keeper) = self.keeper.take() {
+            keeper.save(self.saved_tabs(session::mode() == session::Restore::Output));
+        }
+        self.remembered = false;
+    }
+
     fn close_window(&mut self) {
+        self.end_session();
         self.background.clear();
         self.active_tab = 0;
         self.display.window.hold = false;
@@ -825,6 +958,8 @@ impl WindowContext {
             &mut self.search_state,
         );
 
+        self.keep_session();
+
         // Keep drawing while something is in motion, and no longer.
         if self.display.anim.running() {
             self.dirty = true;
@@ -878,6 +1013,7 @@ impl WindowContext {
         if self.event_queue.iter().any(|event| {
             matches!(event, WinitEvent::WindowEvent { event: WindowEvent::CloseRequested, .. })
         }) {
+            self.end_session();
             self.background.clear();
             self.active_tab = 0;
         }

@@ -441,7 +441,7 @@ impl ApplicationHandler<Event> for Processor {
             },
             (EventType::Terminal(TerminalEvent::Exit), Some(window_id)) => {
                 // Remove the closed terminal.
-                let window_context = match self.windows.entry(*window_id) {
+                let mut window_context = match self.windows.entry(*window_id) {
                     // Don't exit when terminal exits if user asked to hold the window.
                     Entry::Occupied(window_context)
                         if !window_context.get().display.window.hold =>
@@ -450,6 +450,8 @@ impl ApplicationHandler<Event> for Processor {
                     },
                     _ => return,
                 };
+
+                window_context.end_session();
 
                 // Unschedule pending events.
                 self.scheduler.unschedule_window(window_context.id());

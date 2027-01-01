@@ -1,6 +1,7 @@
 //! The settings tab: what its rows do, and how it is drawn.
 
 use super::*;
+use crate::session;
 
 /// The switch behind a row of the settings.
 pub(super) fn switch_of(row: settings_panel::Row) -> Option<&'static learn::Switch> {
@@ -353,6 +354,10 @@ impl Display {
                 value: self.setting_value(row),
                 at: (self.background_opacity * 1000.) as u32,
             },
+            Row::Restore => Control::Choices {
+                options: vec!["Nothing".into(), "Tabs".into(), "Tabs and output".into()],
+                current: session::mode() as usize,
+            },
             Row::Files => {
                 Control::Buttons(vec!["NestTerm settings".into(), "alacritty.toml".into()])
             },
@@ -457,6 +462,7 @@ impl Display {
             Row::BlockStyle => self.command_input.block_style != BlockStyle::Flat,
             Row::Tabs => self.tab_layout != tabs::TabLayout::Top,
             Row::InputPosition => !self.input_centered,
+            Row::Restore => session::mode() != session::Restore::Tabs,
             Row::Animations => self.anim.speed != anim::Speed::Normal,
             Row::Background => self.background_name != "none",
             Row::Strength => (self.background_opacity - 0.35).abs() > 0.01,
@@ -487,7 +493,7 @@ impl Display {
             },
             Row::Background => _ = self.set_background("none"),
             Row::Strength => self.fade_background(0.35 - self.background_opacity),
-            Row::Density => self.set_choice(row, 1, config),
+            Row::Density | Row::Restore => self.set_choice(row, 1, config),
             // These have two values, and this is the other one.
             _ => self.change_setting(row, 1, config),
         }
@@ -563,6 +569,14 @@ impl Display {
                 }
             },
             Row::Strength => self.fade_background(0.05 * step as f32),
+            Row::Restore => {
+                let modes = session::Restore::ALL.map(|mode| mode.1);
+                let mode = cycle(&modes, &session::mode(), step);
+                session::set_mode(mode);
+                if mode == session::Restore::Output {
+                    self.say("Output is saved on this computer, readable only by you".into());
+                }
+            },
             Row::InputPosition => self.set_input_centered(!self.input_centered),
             Row::Density => {
                 let now = shape::density().unwrap_or(1) as i32;

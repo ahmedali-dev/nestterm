@@ -309,6 +309,12 @@ impl<T: EventListener> Term<T> {
         tags.windows(2).map(|pair| (pair[0].id, pair[1].prev_exit)).collect()
     }
 
+    /// Ids of the last finished blocks, oldest first.
+    pub fn last_blocks(&self, most: usize) -> Vec<u64> {
+        let blocks = self.finished_blocks();
+        blocks[blocks.len().saturating_sub(most)..].iter().map(|block| block.0).collect()
+    }
+
     /// The block before or after `id`; the newest one when there is none yet.
     pub fn neighbour_block(&self, id: Option<u64>, older: bool) -> Option<u64> {
         let blocks = self.finished_blocks();

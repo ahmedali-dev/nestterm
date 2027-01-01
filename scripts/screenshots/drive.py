@@ -50,13 +50,29 @@ def wheel(b,n):
 def shot(n):
     time.sleep(.5);subprocess.run(['import','-display',disp,'-window','root',f'{out}/{n}.png'],check=True,timeout=20)
 def run(s,wait=.7):typ(s);key('enter');time.sleep(wait)
-w=None
-for _ in range(100):
-    w=win()
-    if w:break
-    time.sleep(.1)
-assert w,'no window'
-X.XMoveResizeWindow(d,w,0,0,1100,700);sync();time.sleep(1.2);X.XSetInputFocus(d,w,1,0);sync();time.sleep(1.3)
+class CM(C.Structure):
+    _fields_=[('type',C.c_int),('serial',C.c_ulong),('send',C.c_int),('d',C.c_void_p),('w',C.c_ulong),('msg',C.c_ulong),('fmt',C.c_int),('l',C.c_long*5),('pad',C.c_long*24)]
+def again():
+    # Close the window as its button does, and start the terminal once more.
+    X.XInternAtom.argtypes=[C.c_void_p,C.c_char_p,C.c_int];X.XInternAtom.restype=C.c_ulong
+    X.XSendEvent.argtypes=[C.c_void_p,C.c_ulong,C.c_int,C.c_long,C.c_void_p]
+    e=CM(type=33,send=1,w=w,fmt=32,msg=X.XInternAtom(d,b'WM_PROTOCOLS',0));e.l[0]=X.XInternAtom(d,b'WM_DELETE_WINDOW',0)
+    X.XSendEvent(d,w,0,0,C.byref(e));sync()
+    for _ in range(50):
+        if not win():break
+        time.sleep(.1)
+    subprocess.Popen([os.environ['TERMINAL_BINARY'],'-o','window.opacity=1.0'],cwd=os.environ['HOME'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    place()
+def place():
+    global w
+    w=None
+    for _ in range(100):
+        w=win()
+        if w:break
+        time.sleep(.1)
+    assert w,'no window'
+    X.XMoveResizeWindow(d,w,0,0,1100,700);sync();time.sleep(1.2);X.XSetInputFocus(d,w,1,0);sync();time.sleep(1.3)
+place()
 for line in open(sys.argv[3]):
     line=line.rstrip('\n')
     if not line:continue
@@ -69,5 +85,6 @@ for line in open(sys.argv[3]):
     elif op=='sleep':time.sleep(float(a))
     elif op=='move':move(*map(int,a.split()))
     elif op=='click':b,*at=map(int,a.split());at and move(*at);time.sleep(.15);wheel(b,1)
+    elif op=='again':again()
     elif op=='wheel':b,n=map(int,a.split());wheel(b,n)
 

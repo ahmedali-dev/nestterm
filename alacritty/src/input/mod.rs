@@ -123,6 +123,7 @@ pub fn run_palette_action<T: EventListener, A: ActionContext<T>>(ctx: &mut A, ac
         "Clear history" => Action::ClearHistory.execute(ctx),
         "Forget typed commands" => {
             crate::display::history::clear();
+            crate::session::forget();
             let ci = &mut ctx.display().command_input;
             ci.history.clear();
             ci.hist_idx = None;

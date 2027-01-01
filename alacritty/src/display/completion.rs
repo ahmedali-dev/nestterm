@@ -522,7 +522,7 @@ pub fn completion_candidates_in(
     out
 }
 
-pub(super) fn home_dir() -> std::path::PathBuf {
+pub fn home_dir() -> std::path::PathBuf {
     std::env::var_os("HOME").map(Into::into).unwrap_or_else(|| "/".into())
 }
 

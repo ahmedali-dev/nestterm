@@ -1,0 +1,6 @@
+run cd src
+key ctrl+shift+t
+sleep 1
+run cd ../docs
+again
+shot 1

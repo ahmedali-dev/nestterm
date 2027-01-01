@@ -46,8 +46,8 @@ take() {
     sleep .5
     DISPLAY=:$n "$bin" -o window.opacity=1.0 >"$w/log" 2>&1 & pids+=($!)
     mkdir -p "$w/out"
-    timeout 60 python3 -I "$here/screenshots/drive.py" ":$n" "$w/out" "$w/steps" || echo "$scene: FAILED"
-    kill -0 "${pids[2]}" 2>/dev/null || { echo "$scene: the terminal is gone"; tail -5 "$w/log"; }
+    DISPLAY=:$n TERMINAL_BINARY=$bin timeout 60 python3 -I "$here/screenshots/drive.py" ":$n" "$w/out" "$w/steps" || echo "$scene: FAILED"
+    grep -q '^again' "$w/steps" || kill -0 "${pids[2]}" 2>/dev/null || { echo "$scene: the terminal is gone"; tail -5 "$w/log"; }
     for ((i = 2; i >= 0; i--)); do kill "${pids[i]}" 2>/dev/null; done
     # mutter's session outlives its launcher.
     pkill -f "mutter --headless.*wl-$n "

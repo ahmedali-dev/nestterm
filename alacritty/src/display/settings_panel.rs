@@ -65,6 +65,7 @@ impl Page {
                 Row::SidebarWidth,
                 Row::Number(Field::TabRadius),
                 Row::Notify,
+                Row::Restore,
                 Row::BlockStyle,
                 Row::Number(Field::BlockGap),
                 Row::Number(Field::BlockPadding),
@@ -121,6 +122,7 @@ pub enum Row {
     HiddenFiles,
     FollowSystem,
     Notify,
+    Restore,
     Files,
     Density,
     Background,
@@ -141,6 +143,7 @@ impl Row {
             Self::HiddenFiles => "Hidden files",
             Self::FollowSystem => "Match the system",
             Self::Notify => "Tell me when done",
+            Self::Restore => "After a restart",
             Self::Files => "Open",
             Self::Density => "Density",
             Self::ThemeImport => "Import file",
@@ -174,6 +177,7 @@ impl Row {
             Self::HiddenFiles => "List names starting with a dot",
             Self::FollowSystem => "Light and dark keep their own theme",
             Self::Notify => "Long commands out of sight",
+            Self::Restore => "What comes back",
             Self::Files => "In your text editor",
             Self::Density => "Sets all the spacing at once",
             Self::ThemeImport => "A Warp .yaml theme",
@@ -208,9 +212,8 @@ impl Row {
             Self::ShellHistory | Self::HiddenFiles | Self::AskHelp => "What is suggested",
             Self::Number(Field::MenuRows | Field::MenuRadius) => "Menus",
             Self::Density | Self::Animations => "Everything",
-            Self::Tabs | Self::SidebarWidth | Self::Notify | Self::Number(Field::TabRadius) => {
-                "Tabs"
-            },
+            Self::Tabs | Self::SidebarWidth | Self::Notify | Self::Restore => "Tabs",
+            Self::Number(Field::TabRadius) => "Tabs",
             Self::BlockStyle => "Output blocks",
             Self::Number(Field::BlockGap | Field::BlockPadding | Field::BlockRadius) => {
                 "Output blocks"

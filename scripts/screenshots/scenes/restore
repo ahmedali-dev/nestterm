@@ -1,0 +1,14 @@
+set restore=output
+run cd src
+run seq 3
+key ctrl+shift+t
+sleep 1
+run cd ../docs
+run API_TOKEN=abcdef123 ls /nowhere
+again
+shot 1
+run pwd
+shot 2
+key alt+1
+sleep .5
+shot 3

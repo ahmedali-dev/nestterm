@@ -9,11 +9,11 @@ use std::path::Path;
 pub const LIMIT: usize = 1000;
 
 /// A command on one line; new lines inside it are escaped.
-fn encode(command: &str) -> String {
+pub fn encode(command: &str) -> String {
     command.replace('\\', "\\\\").replace('\n', "\\n")
 }
 
-fn decode(line: &str) -> String {
+pub fn decode(line: &str) -> String {
     let mut command = String::with_capacity(line.len());
     let mut chars = line.chars();
     while let Some(c) = chars.next() {
@@ -203,6 +203,17 @@ pub fn ran(folder: &str, command: &str, exit: i32) {
     with_runs(|runs| runs.insert(command.to_string(), run));
 }
 
+/// How long ago something was, in words.
+pub fn ago(seconds: u64) -> String {
+    match seconds {
+        0..=59 => "now".to_string(),
+        s @ 60..=3599 => format!("{} min ago", s / 60),
+        s @ 3600..=86_399 => format!("{} h ago", s / 3600),
+        s @ 86_400..=172_799 => format!("{} day ago", s / 86_400),
+        s => format!("{} days ago", s / 86_400),
+    }
+}
+
 /// Where a command last ran, how it went and how long ago.
 pub fn describe(command: &str, home: &str) -> String {
     let Some(run) = with_runs(|runs| runs.get(command).cloned()) else { return String::new() };
@@ -210,13 +221,7 @@ pub fn describe(command: &str, home: &str) -> String {
 }
 
 fn describe_run(run: &Run, home: &str, now: u64) -> String {
-    let ago = match now.saturating_sub(run.when) {
-        0..=59 => "now".to_string(),
-        s @ 60..=3599 => format!("{} min ago", s / 60),
-        s @ 3600..=86_399 => format!("{} h ago", s / 3600),
-        s @ 86_400..=172_799 => format!("{} day ago", s / 86_400),
-        s => format!("{} days ago", s / 86_400),
-    };
+    let ago = ago(now.saturating_sub(run.when));
     let failed = match run.exit {
         0 => String::new(),
         super::design::STOPPED => "stopped · ".into(),
