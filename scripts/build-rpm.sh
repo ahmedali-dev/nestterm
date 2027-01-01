@@ -46,6 +46,8 @@ mkdir -p "$work/SOURCES" "$work/SPECS"
 install -m755 "$binary" "$work/SOURCES/nestterm"
 cp extra/logo/nestterm/nestterm.svg "$work/SOURCES/NestTerm.svg"
 cp extra/logo/nestterm/nestterm.png "$work/SOURCES/NestTerm.png"
+# Simpler drawings, for sizes where the full one blurs.
+for size in 16 24 32; do cp extra/logo/nestterm/nestterm-$size.png "$work/SOURCES/NestTerm-$size.png"; done
 cp LICENSE-APACHE README-NEST.md "$work/SOURCES/"
 
 cat > "$work/SOURCES/NestTerm.desktop" <<'DESKTOP_ENTRY'
@@ -100,6 +102,9 @@ install -Dm755 %{_sourcedir}/nestterm %{buildroot}%{_bindir}/nestterm
 install -Dm644 %{_sourcedir}/NestTerm.desktop %{buildroot}%{_datadir}/applications/NestTerm.desktop
 install -Dm644 %{_sourcedir}/NestTerm.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/NestTerm.svg
 install -Dm644 %{_sourcedir}/NestTerm.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/NestTerm.png
+install -Dm644 %{_sourcedir}/NestTerm-16.png %{buildroot}%{_datadir}/icons/hicolor/16x16/apps/NestTerm.png
+install -Dm644 %{_sourcedir}/NestTerm-24.png %{buildroot}%{_datadir}/icons/hicolor/24x24/apps/NestTerm.png
+install -Dm644 %{_sourcedir}/NestTerm-32.png %{buildroot}%{_datadir}/icons/hicolor/32x32/apps/NestTerm.png
 install -Dm644 %{_sourcedir}/NestTerm.png %{buildroot}%{_datadir}/pixmaps/NestTerm.png
 install -Dm644 %{_sourcedir}/LICENSE-APACHE %{buildroot}%{_datadir}/licenses/nestterm/LICENSE-APACHE
 install -Dm644 %{_sourcedir}/README-NEST.md %{buildroot}%{_datadir}/doc/nestterm/README.md
@@ -110,6 +115,9 @@ install -Dm644 %{_sourcedir}/README-NEST.md %{buildroot}%{_datadir}/doc/nestterm
 %{_bindir}/nestterm
 %{_datadir}/applications/NestTerm.desktop
 %{_datadir}/icons/hicolor/scalable/apps/NestTerm.svg
+%{_datadir}/icons/hicolor/16x16/apps/NestTerm.png
+%{_datadir}/icons/hicolor/24x24/apps/NestTerm.png
+%{_datadir}/icons/hicolor/32x32/apps/NestTerm.png
 %{_datadir}/icons/hicolor/256x256/apps/NestTerm.png
 %{_datadir}/pixmaps/NestTerm.png
 SPEC

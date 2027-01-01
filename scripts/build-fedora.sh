@@ -42,7 +42,7 @@ for arg in "$@"; do
         --no-deps) deps=0 ;;
         --uninstall)
             rm -f "$BIN" "$DESKTOP" "$ICONS/scalable/apps/NestTerm.svg" \
-                "$ICONS/256x256/apps/NestTerm.png" "$MENU_ICON"
+                "$ICONS"/{16x16,24x24,32x32,256x256}/apps/NestTerm.png "$MENU_ICON"
             refresh_menus
             say "Removed. Your settings in ~/.config/nestterm are untouched."
             exit 0 ;;
@@ -91,6 +91,10 @@ say "Installing into $PREFIX"
 install -Dm755 "$built" "$BIN"
 install -Dm644 extra/logo/nestterm/nestterm.svg "$ICONS/scalable/apps/NestTerm.svg"
 install -Dm644 extra/logo/nestterm/nestterm.png "$ICONS/256x256/apps/NestTerm.png"
+# Simpler drawings, for sizes where the full one blurs.
+for size in 16 24 32; do
+    install -Dm644 extra/logo/nestterm/nestterm-$size.png "$ICONS/${size}x$size/apps/NestTerm.png"
+done
 install -Dm644 extra/logo/nestterm/nestterm.png "$MENU_ICON"
 mkdir -p "$(dirname "$DESKTOP")"
 cat > "$DESKTOP" <<DESKTOP_ENTRY
