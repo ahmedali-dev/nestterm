@@ -315,6 +315,22 @@ impl SizeInfo<f32> {
         self.screen_lines = cmp::max(self.screen_lines.saturating_sub(count), MIN_SCREEN_LINES);
     }
 
+    /// Keep `margin` free at the bottom, under the command input. What it leaves
+    /// of a row goes to the top, so that the input moves by exactly the margin and
+    /// keeps its height. Returns the margin that fits the window.
+    pub fn reserve_bottom(&mut self, margin: f32) -> f32 {
+        let most = (self.height - self.top) / 3.;
+        let margin = margin.min(most).max(0.).floor();
+        let rows = (margin / self.cell_height).ceil();
+        if margin == 0. || self.total_rows() < rows as usize + 8 {
+            return 0.;
+        }
+        self.padding_bottom += margin;
+        self.padding_top += rows * self.cell_height - margin;
+        self.reserve_lines(rows as usize);
+        margin
+    }
+
     /// Rows between the paddings, those of the input included.
     pub fn total_rows(&self) -> usize {
         ((self.height - self.padding_top - self.padding_bottom) / self.cell_height).max(0.) as usize
@@ -352,5 +368,28 @@ impl TermDimensions for SizeInfo {
     #[inline]
     fn total_lines(&self) -> usize {
         self.screen_lines()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_margin_under_the_input_is_exact() {
+        let plain = SizeInfo::for_window(1100., 700., 9., 22., 18., 24., false);
+        for margin in 0..=200 {
+            let mut size = plain;
+            assert_eq!(size.reserve_bottom(margin as f32), margin as f32);
+            assert_eq!(size.padding_bottom, plain.padding_bottom + margin as f32);
+            // Whole rows go, so that the input keeps its height.
+            let (before, after) = (plain.total_rows(), size.total_rows());
+            let taken = size.padding_bottom + size.padding_top - 2. * plain.padding_bottom;
+            assert_eq!(taken, (before - after) as f32 * 22.);
+            assert_eq!(size.screen_lines, after);
+        }
+        // A small window keeps its rows.
+        let mut small = SizeInfo::for_window(300., 200., 9., 22., 18., 24., false);
+        assert_eq!(small.reserve_bottom(60.), 0.);
     }
 }

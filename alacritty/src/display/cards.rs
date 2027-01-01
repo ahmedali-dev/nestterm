@@ -10,7 +10,9 @@ use crate::display::anim::{self, Motion};
 use crate::display::color::Rgb;
 use crate::display::design::{self, Surfaces, mix};
 use crate::display::tabs::{Area, TabLayout};
-use crate::display::{Display, SizeInfo, icons, settings_panel, shape, shell_prompt, sources, warp};
+use crate::display::{
+    BlockStyle, Display, SizeInfo, icons, settings_panel, shape, shell_prompt, sources, warp,
+};
 use crate::renderer::rects::RenderRect;
 
 /// What a click does.
@@ -306,7 +308,8 @@ impl Display {
         }
     }
 
-    /// The command stays in sight while its output scrolls below.
+    /// The command stays in sight while its output scrolls below: the head of its
+    /// block, as wide as the block and with the same mark.
     fn draw_pinned(&mut self, span: &BlockSpan) {
         let size = self.size_info;
         let metrics = self.glyph_cache.font_metrics();
@@ -317,42 +320,79 @@ impl Display {
         let ui = self.ui();
         let look = Surfaces::new(bg, fg, ui.accent);
         let margin = shape::current().px(shape::Field::Margin, scale);
-        // Its lower edge meets the next row, which stays readable.
-        let left = size.sidebar() + margin;
-        let top = size.padding_y() - 9. * scale;
-        let right = self.clear_of_corner(size.width() - margin, top);
-        let text_right = (size.padding_x() + size.columns() as f32 * cw).min(right - cw);
+        // Up to the edge, as the block goes on above it. Its lower edge meets the
+        // next row, which stays readable.
+        let y = size.top();
         let area = Area {
-            x: left,
-            y: top,
-            width: right - left,
-            height: ch + 9. * scale,
+            x: size.sidebar() + margin,
+            y,
+            width: size.width() - size.sidebar() - 2. * margin,
+            height: size.padding_y() + ch - y,
         };
         let spot = Spot::Top(span.id);
         let over = self.hovered_spot.as_ref() == Some(&spot);
-        let back = if over { mix(look.menu, ui.accent, 0.12) } else { look.menu };
-        let radius = shape::current().px(shape::Field::BlockRadius, scale).min(area.height / 2.);
+        let active = span.exit.is_none() && self.running_since.is_some();
+        let failed = design::failed(span.exit);
+        let mut back = if failed { mix(look.menu, ui.error, 0.12) } else { look.menu };
+        if over {
+            back = mix(back, ui.accent, 0.12);
+        }
         let mut rects = Vec::new();
-        design::outlined(&mut rects, area, back, look.edge, radius, scale);
-        if span.exit.is_none() && self.running_since.is_some() {
+        design::fill(&mut rects, area, back, 0.);
+        // A line and a short shadow on what scrolls away below.
+        let line = scale.max(1.);
+        let end = area.y + area.height;
+        rects.push(RenderRect::new(area.x, end - line, area.width, line, look.edge, 1.));
+        for step in 0..4 {
+            let y = end + step as f32 * line;
+            let alpha = 0.2 - 0.05 * step as f32;
+            rects.push(RenderRect::new(area.x, y, area.width, line, Rgb::new(0, 0, 0), alpha));
+        }
+        let mark = match span.exit {
+            _ if failed => Some(ui.error),
+            _ if active || span.bookmarked => Some(ui.accent),
+            Some(0) => Some(mix(back, ui.success, 0.6)),
+            _ => None,
+        };
+        // Where each style has its mark.
+        let place = match self.command_input.block_style {
+            BlockStyle::Flat => Some((5., 3.)),
+            BlockStyle::Warp => Some((7., 4.)),
+            BlockStyle::Rail => Some((0., 4.)),
+            _ => None,
+        };
+        if let Some((mark, (x, wide))) = mark.zip(place) {
+            let inset = 0.3 * ch;
+            let x = area.x + x * scale;
+            let tall = area.height - 2. * inset;
+            let wide = wide * scale;
+            rects.push(RenderRect::rounded(x, area.y + inset, wide, tall, mark, 1., wide / 2.));
+        }
+
+        let y = (area.y + (area.height - ch) / 2.).round();
+        // In line with the times of the other blocks.
+        let mut end = self.clear_of_corner(size.padding_x() + size.columns() as f32 * cw, y);
+        if active {
             let side = (0.8 * ch).floor();
-            let at = (text_right - side, area.y + (area.height - side) / 2., side);
+            let at = (end - side, y + (ch - side) / 2., side);
             icons::spinner(&mut rects, at, ui.accent, back, self.turn());
         }
         self.renderer.draw_rects(&size, &metrics, rects);
         self.spots.push((area, spot));
 
-        let y = area.y + (area.height - ch) / 2.;
-        let mut end = text_right;
         if let Some((text, color)) = self.block_status(span) {
             end -= design::width(&text) as f32 * cw;
             self.draw_text_at(&text, end, y, design::readable(color, back, fg, 4.));
+            end -= 2. * cw;
         }
-        self.draw_text_at("↑", size.padding_x(), y, ui.accent);
-        let x = size.padding_x() + 2. * cw;
-        let room = ((end - x) / cw - 2.).max(0.) as usize;
+        // A click leads to the start of the output.
+        end -= cw;
+        let color = if over { ui.accent } else { ui.muted };
+        self.draw_text_at("↑", end, y, design::readable(color, back, fg, 3.));
+        let room = ((end - size.padding_x()) / cw - 2.).max(0.) as usize;
         let command = super::learn::covered(&span.command).replace('\n', " ↵ ");
-        self.draw_text_at(&design::fit(&command, room), x, y, fg);
+        // Long commands often differ in the file at their end.
+        self.draw_text_at(&design::fit_middle(&command, room), size.padding_x(), y, fg);
     }
 
     /// Small buttons at the right of the input: branch and last result.

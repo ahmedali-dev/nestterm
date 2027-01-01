@@ -388,7 +388,7 @@ impl Display {
         };
         let card_top = row_y(bar_line) + (0.3 * cell_h).max(6. * scale);
         let card_bottom = if inset.1 == 0 {
-            size_info.height() - margin
+            size_info.height() - margin - self.input_margin
         } else {
             let padding = shape::current().get(shape::Field::InputPadding) as f32;
             card_top + content + (1.4 + 2. * padding) * cell_h

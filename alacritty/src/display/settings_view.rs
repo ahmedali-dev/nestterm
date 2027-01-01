@@ -1069,9 +1069,12 @@ impl Display {
         if page == settings_panel::Page::Input {
             let padding = shape.get(shape::Field::InputPadding) as f32;
             let height = ((1.9 + 2. * padding) * ch).min(area.height - 12. * scale);
+            // The space under it, as far as the sample has room.
+            let room = ((area.height - height) / 2. - 6. * scale).max(0.);
+            let lift = shape.px(shape::Field::InputBottom, scale).min(room);
             let card = tabs::Area {
                 x: area.x + margin.max(6. * scale),
-                y: area.y + (area.height - height) / 2.,
+                y: area.y + (area.height - height) / 2. - lift,
                 width: area.width - 2. * margin.max(6. * scale),
                 height,
             };

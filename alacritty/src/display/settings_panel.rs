@@ -48,6 +48,7 @@ impl Page {
                 Row::InputStyle,
                 Row::Prompt,
                 Row::Number(Field::InputPadding),
+                Row::Number(Field::InputBottom),
                 Row::Number(Field::InputRadius),
             ],
             Self::Completion => &[
@@ -215,7 +216,9 @@ impl Row {
             },
             Self::Background | Self::Strength | Self::ImagePath => "Background",
             Self::InputPosition | Self::InputStyle | Self::Prompt => "Command input",
-            Self::Number(Field::InputPadding | Field::InputRadius) => "Its size",
+            Self::Number(Field::InputPadding | Field::InputBottom | Field::InputRadius) => {
+                "Its size"
+            },
             Self::AutoMenu | Self::Ghost => "While typing",
             Self::ShellHistory | Self::HiddenFiles | Self::AskHelp => "What is suggested",
             Self::Number(Field::MenuRows | Field::MenuRadius) => "Menus",
@@ -1089,7 +1092,7 @@ mod tests {
     #[test]
     fn numbers_and_colours_are_typed() {
         let mut panel = SettingsPanel::on(Page::Input);
-        panel.selected = 4;
+        panel.selected = 5;
         panel.key(PanelKey::Text("2x0".into()), "");
         let row = Row::Number(Field::InputRadius);
         assert_eq!(panel.key(PanelKey::Enter, ""), Effect::Apply(row, 0, "20".into()));

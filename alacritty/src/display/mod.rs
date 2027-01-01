@@ -252,6 +252,7 @@ pub struct PaneState {
     last_alt_screen: bool,
     last_vi_mode: bool,
     command_footer_lines: usize,
+    input_margin: f32,
     input_inset: (usize, usize),
     input_card: Option<tabs::Area>,
     card_path: Option<([f32; 2], f32)>,
@@ -283,6 +284,7 @@ impl PaneState {
             last_alt_screen: false,
             last_vi_mode: false,
             command_footer_lines: 0,
+            input_margin: 0.,
             input_inset: (0, 0),
             input_card: None,
             card_path: None,
@@ -466,6 +468,8 @@ pub struct Display {
     /// The kind of project in a folder, for the input styles which name it.
     runtime_cache: Option<(String, Option<String>)>,
     pub command_footer_lines: usize,
+    /// Free space under the input, in pixels.
+    input_margin: f32,
     /// A command is running where the input was.
     pub input_hidden: bool,
     /// When the running command started.
@@ -863,6 +867,7 @@ impl Display {
             branch_cache: None,
             runtime_cache: None,
             command_footer_lines: input_layout(PromptStyle::preferred(), 0, 1, 1).rows,
+            input_margin: 0.,
             input_hidden: false,
             running_since: None,
             command_popup_rows: 0,
@@ -917,6 +922,7 @@ impl Display {
         swap(&mut self.last_alt_screen, &mut pane.last_alt_screen);
         swap(&mut self.last_vi_mode, &mut pane.last_vi_mode);
         swap(&mut self.command_footer_lines, &mut pane.command_footer_lines);
+        swap(&mut self.input_margin, &mut pane.input_margin);
         swap(&mut self.input_inset, &mut pane.input_inset);
         swap(&mut self.input_card, &mut pane.input_card);
         swap(&mut self.card_path, &mut pane.card_path);
@@ -1317,10 +1323,17 @@ impl Display {
             self.damage_tracker.frame().mark_fully_damaged();
             self.damage_tracker.next_frame().mark_fully_damaged();
         }
-        let command_visible = self.command_input.active
-            && !hidden
+        let docked = self.command_input.active
             && !terminal.mode().contains(TermMode::ALT_SCREEN)
             && !terminal.mode().contains(TermMode::VI);
+        let command_visible = docked && !hidden;
+        // A running command in the input's place keeps the margin, too.
+        self.input_margin = if docked {
+            let scale = self.window.scale_factor as f32;
+            new_size.reserve_bottom(shape::current().px(shape::Field::InputBottom, scale))
+        } else {
+            0.
+        };
         let search_lines = if command_visible { input_layout(
                 self.command_input.prompt_style,
                 0,

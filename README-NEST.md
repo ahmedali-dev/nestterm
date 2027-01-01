@@ -198,7 +198,8 @@ Settings (Ctrl+Shift+,):
 
 Click a number and type it, or use the arrows. Block margin is in pixels, from 0
 to 144; as the terminal is a grid of lines, the blocks' own padding evens out the
-rest. Input padding is in whole lines.
+rest. Input padding is in whole lines. **Bottom margin** (Settings > Input) is the
+space under the command input, from 0 to 200 pixels.
 
 ## Command input
 

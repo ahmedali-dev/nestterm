@@ -1,0 +1,14 @@
+set tabs=hidden
+set margin=4
+set side_padding=14
+set block_margin=4
+set block_padding=4
+set block_radius=2
+set input_radius=5
+run true
+run for n in $(seq 1 40); do echo "line $n of the output, from /home/someone/Downloads/projects/vpn-v10.1.0/dist/release/tunnelnest-12.0.1.rpm"; done
+sleep .5
+shot 1
+run sleep 8; seq 60
+sleep 1
+shot 2

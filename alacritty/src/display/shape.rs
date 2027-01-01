@@ -12,6 +12,7 @@ pub enum Field {
     BlockGap,
     BlockPadding,
     InputPadding,
+    InputBottom,
     BlockRadius,
     InputRadius,
     TabRadius,
@@ -20,12 +21,13 @@ pub enum Field {
 }
 
 impl Field {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Margin,
         Self::SidePadding,
         Self::BlockGap,
         Self::BlockPadding,
         Self::InputPadding,
+        Self::InputBottom,
         Self::BlockRadius,
         Self::InputRadius,
         Self::TabRadius,
@@ -41,6 +43,7 @@ impl Field {
             Self::BlockGap => "block_margin",
             Self::BlockPadding => "block_padding",
             Self::InputPadding => "input_padding",
+            Self::InputBottom => "input_margin_bottom",
             Self::BlockRadius => "block_radius",
             Self::InputRadius => "input_radius",
             Self::TabRadius => "tab_radius",
@@ -57,6 +60,7 @@ impl Field {
             Self::BlockGap => (0, 144, 18, 1),
             Self::BlockPadding => (0, 40, 9, 1),
             Self::InputPadding => (0, 3, 0, 1),
+            Self::InputBottom => (0, 200, 0, 1),
             Self::BlockRadius => (0, 32, 12, 1),
             Self::InputRadius => (0, 32, 14, 1),
             Self::TabRadius => (0, 24, 10, 1),
@@ -72,6 +76,7 @@ impl Field {
             Self::BlockGap => "Block margin",
             Self::BlockPadding => "Block padding",
             Self::InputPadding => "Input padding",
+            Self::InputBottom => "Bottom margin",
             Self::BlockRadius => "Block corners",
             Self::InputRadius => "Input corners",
             Self::TabRadius => "Tab corners",
@@ -87,6 +92,7 @@ impl Field {
             Self::BlockGap => "Space between blocks",
             Self::BlockPadding => "Top and bottom, inside",
             Self::InputPadding => "Extra lines, top and bottom",
+            Self::InputBottom => "Space under the input",
             Self::MenuRows => "Entries shown at once",
             _ => "Corner radius",
         }

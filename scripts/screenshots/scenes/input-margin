@@ -1,0 +1,34 @@
+set tabs=hidden
+set margin=4
+set side_padding=14
+set block_margin=4
+set block_padding=4
+set block_radius=2
+set input_radius=5
+set input_margin_bottom=40
+run seq 60
+sleep .5
+shot 1
+type git s
+sleep .7
+shot 2
+key esc
+key ctrl+u
+key ctrl+shift+comma
+sleep .5
+click 1 120 229
+sleep .6
+shot 3
+type bottom margin
+sleep .5
+shot 6
+key esc
+key esc
+sleep .3
+run sleep 5
+sleep 1
+shot 4
+sleep 4
+run vi notes.txt
+sleep .6
+shot 5
