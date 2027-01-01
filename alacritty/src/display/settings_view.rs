@@ -13,6 +13,7 @@ pub(super) fn switch_of(row: settings_panel::Row) -> Option<&'static learn::Swit
         Row::Ghost => &learn::GHOST,
         Row::HiddenFiles => &learn::HIDDEN_FILES,
         Row::FollowSystem => &learn::FOLLOW_SYSTEM,
+        Row::MatchDock => &learn::MATCH_DOCK,
         Row::Notify => &learn::NOTIFY,
         Row::HideSecrets => &learn::HIDE_SECRETS,
         _ => return None,
@@ -591,12 +592,14 @@ impl Display {
             | Row::HiddenFiles
             | Row::Notify
             | Row::HideSecrets
-            | Row::FollowSystem => {
+            | Row::FollowSystem
+            | Row::MatchDock => {
                 let Some(switch) = switch_of(row) else { return };
                 switch.set(!switch.get());
                 match row {
                     Row::ShellHistory => self.command_input.history = loaded_history(),
                     Row::AskHelp => forget_options(),
+                    Row::MatchDock => self.match_dock(config),
                     // What is chosen now becomes the choice for its mode.
                     Row::FollowSystem if switch.get() => {
                         let id = self.theme.clone();

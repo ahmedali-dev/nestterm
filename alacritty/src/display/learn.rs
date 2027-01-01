@@ -42,6 +42,8 @@ pub static NOTIFY: Switch = Switch::new("notify", false);
 pub static HIDE_SECRETS: Switch = Switch::new("hide_secrets", false);
 /// Whether the theme follows the system between light and dark.
 pub static FOLLOW_SYSTEM: Switch = Switch::new("follow_system", false);
+/// Whether hypr-dock's colours are used, where it is installed.
+pub static MATCH_DOCK: Switch = Switch::new("match_dock", true);
 
 /// A command as it may be shown.
 pub fn covered(command: &str) -> String {

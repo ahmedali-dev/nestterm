@@ -62,6 +62,8 @@ zsh and bash: built in as well.
 - **Hide secrets** (Settings > Layout, off at first) covers likely passwords and
   tokens in the output. It knows common forms only, so check before you share your
   screen. The input shows what you type, and copying takes the real text.
+- **Match the dock** (Settings > Appearance): where hypr-dock is installed, the window
+  is glass in its colours and changes along with the wallpaper.
 - **Screen readers** (Linux) get the input, the menus, the settings, and how each
   command ended.
 

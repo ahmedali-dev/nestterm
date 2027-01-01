@@ -144,7 +144,7 @@ impl Display {
         self.make_current();
 
         if front {
-            self.renderer.clear(background_color, config.window_opacity());
+            self.renderer.clear(background_color, self.opacity(config));
             if let Some(image) = &self.background {
                 image.draw(self.whole.width(), self.whole.height(), self.background_opacity);
                 self.renderer.set_viewport(&size_info);

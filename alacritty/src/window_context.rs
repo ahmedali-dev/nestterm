@@ -1128,6 +1128,15 @@ impl WindowContext {
         }
     }
 
+    /// Take the dock's colours after they changed.
+    pub fn match_dock(&mut self) {
+        self.display.match_dock(&self.config);
+        self.dirty = true;
+        if self.display.window.has_frame {
+            self.display.window.request_redraw();
+        }
+    }
+
     /// Update the terminal window to the latest config.
     pub fn update_config(&mut self, new_config: Rc<UiConfig>) {
         let old_config = mem::replace(&mut self.config, new_config);
@@ -1183,7 +1192,7 @@ impl WindowContext {
             self.display.window.set_title(self.config.window.identity.title.clone());
         }
 
-        let opaque = self.config.window_opacity() >= 1.;
+        let opaque = self.display.opacity(&self.config) >= 1.;
 
         // Disable shadows for transparent windows on macOS.
         #[cfg(target_os = "macos")]

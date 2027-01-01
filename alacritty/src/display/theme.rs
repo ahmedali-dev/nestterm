@@ -6,6 +6,7 @@ use std::{fs, io};
 
 use crate::config::color::Colors;
 use crate::display::color::Rgb;
+use crate::display::dock;
 
 /// Theme used when none has been chosen.
 pub const INITIAL: &str = "nest-midnight";
@@ -505,6 +506,16 @@ pub fn saved() -> String {
 
 /// The configured colours with the theme applied on top.
 pub fn colors(id: &str, config: &Colors) -> Colors {
+    let mut colors = themed(id, config);
+    if let Some(look) = dock::look() {
+        let primary = &mut colors.primary;
+        primary.background = look.background;
+        primary.foreground = dock::text_on(look.background, primary.foreground);
+    }
+    colors
+}
+
+fn themed(id: &str, config: &Colors) -> Colors {
     let mut colors = config.clone();
     let Some(theme) = find(id) else { return colors };
 
@@ -550,16 +561,24 @@ pub fn ui_colors(id: &str) -> UiColors {
     use crate::display::design::readable;
     match find(id) {
         Some(theme) => {
-            let (bg, fg) = (rgb(theme.background), rgb(theme.foreground));
+            let (mut bg, mut fg) = (rgb(theme.background), rgb(theme.foreground));
+            let mut accent = rgb(theme.accent);
+            if let Some(look) = dock::look() {
+                (bg, accent) = (look.background, look.accent);
+                fg = dock::text_on(bg, fg);
+            }
             UiColors {
-                accent: readable(rgb(theme.accent), bg, fg, 3.),
+                accent: readable(accent, bg, fg, 3.),
                 success: readable(rgb(theme.ansi[2]), bg, fg, 3.),
                 error: readable(rgb(theme.ansi[1]), bg, fg, 3.),
                 muted: readable(rgb(theme.muted), bg, fg, 4.5),
             }
         },
         None => UiColors {
-            accent: rgb(0x34d399),
+            accent: dock::look().map_or(rgb(0x34d399), |look| {
+                let text = dock::text_on(look.background, rgb(0xffffff));
+                readable(look.accent, look.background, text, 3.)
+            }),
             success: rgb(0x4ade80),
             error: rgb(0xf87171),
             muted: rgb(0x9a9a9a),

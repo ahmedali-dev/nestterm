@@ -104,6 +104,11 @@ pub struct Processor {
     config: Rc<UiConfig>,
 }
 
+/// Config files to reload when they change.
+fn watched(config: &UiConfig) -> Vec<PathBuf> {
+    if config.live_config_reload() { config.config_paths.clone() } else { Vec::new() }
+}
+
 impl Processor {
     /// Create a new event processor.
     pub fn new(
@@ -132,11 +137,7 @@ impl Processor {
         //
         // The monitor watches the config file for changes and reloads it. Pending
         // config changes are processed in the main loop.
-        let mut config_monitor = None;
-        if config.live_config_reload() {
-            config_monitor =
-                ConfigMonitor::new(config.config_paths.clone(), event_loop.create_proxy());
-        }
+        let config_monitor = ConfigMonitor::new(watched(&config), event_loop.create_proxy());
 
         Processor {
             initial_window_options,
@@ -370,6 +371,14 @@ impl ApplicationHandler<Event> for Processor {
                     ipc::send_reply(&mut stream, SocketReply::GetConfig(config_json));
                 }
             },
+            (EventType::DockColors, _) => {
+                crate::display::dock::reload();
+                if crate::display::dock::look().is_some() {
+                    for window_context in self.windows.values_mut() {
+                        window_context.match_dock();
+                    }
+                }
+            },
             (EventType::ConfigReload(path), _) => {
                 // Clear config logs from message bar for all terminals.
                 for window_context in self.windows.values_mut() {
@@ -385,10 +394,10 @@ impl ApplicationHandler<Event> for Processor {
 
                     // Restart config monitor if imports changed.
                     if let Some(monitor) = self.config_monitor.take() {
-                        let paths = &self.config.config_paths;
-                        self.config_monitor = if monitor.needs_restart(paths) {
+                        let paths = watched(&self.config);
+                        self.config_monitor = if monitor.needs_restart(&paths) {
                             monitor.shutdown();
-                            ConfigMonitor::new(paths.clone(), self.proxy.clone())
+                            ConfigMonitor::new(paths, self.proxy.clone())
                         } else {
                             Some(monitor)
                         };
@@ -578,6 +587,8 @@ impl From<Event> for WinitEvent<Event> {
 pub enum EventType {
     Terminal(TerminalEvent),
     ConfigReload(PathBuf),
+    /// The dock has other colours.
+    DockColors,
     Message(Message),
     Scroll(Scroll),
     CreateWindow(WindowOptions),
@@ -2505,6 +2516,7 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
                 EventType::IpcConfig(_) | EventType::IpcGetConfig(..) | EventType::Shutdown => (),
                 EventType::Message(_)
                 | EventType::ConfigReload(_)
+                | EventType::DockColors
                 | EventType::CreateWindow(_)
                 | EventType::Frame => (),
             },

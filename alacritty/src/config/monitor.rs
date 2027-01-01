@@ -5,11 +5,11 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use log::{debug, error, warn};
+use log::{debug, error, info, warn};
 use notify::event::{ModifyKind, RenameMode};
 use notify::{
-    Config, Error as NotifyError, Event as NotifyEvent, EventKind, RecommendedWatcher,
-    RecursiveMode, Watcher,
+    Config, Error as NotifyError, Event as NotifyEvent, EventKind, PollWatcher,
+    RecommendedWatcher, RecursiveMode, Watcher,
 };
 use winit::event_loop::EventLoopProxy;
 
@@ -31,10 +31,8 @@ pub struct ConfigMonitor {
 
 impl ConfigMonitor {
     pub fn new(mut paths: Vec<PathBuf>, event_proxy: EventLoopProxy<Event>) -> Option<Self> {
-        // Don't monitor config if there is no path to watch.
-        if paths.is_empty() {
-            return None;
-        }
+        // The dock's colours are watched too, but do not change the config.
+        let dock = crate::display::dock::file().map(|path| path.canonicalize().unwrap_or(path));
 
         // Calculate the hash for the unmodified list of paths.
         let watched_hash = Self::hash_paths(&paths);
@@ -56,16 +54,27 @@ impl ConfigMonitor {
             }
         }
 
+        // Don't monitor anything if there is no path to watch.
+        if paths.is_empty() && dock.is_none() {
+            return None;
+        }
+
         // The Duration argument is a debouncing period.
         let (tx, rx) = mpsc::channel();
-        let mut watcher = match RecommendedWatcher::new(
-            tx.clone(),
-            Config::default().with_poll_interval(FALLBACK_POLLING_TIMEOUT),
-        ) {
-            Ok(watcher) => watcher,
-            Err(err) => {
-                error!("Unable to watch config file: {err}");
-                return None;
+        let config = Config::default().with_poll_interval(FALLBACK_POLLING_TIMEOUT);
+        let mut watcher: Box<dyn Watcher + Send> = match RecommendedWatcher::new(tx.clone(), config)
+        {
+            Ok(watcher) => Box::new(watcher),
+            // The system only has so many watches, and other programs may hold them all.
+            Err(err) => match PollWatcher::new(tx.clone(), config) {
+                Ok(watcher) => {
+                    info!("Looking at the config file every second: {err}");
+                    Box::new(watcher)
+                },
+                Err(err) => {
+                    error!("Unable to watch config file: {err}");
+                    return None;
+                },
             },
         };
 
@@ -73,6 +82,7 @@ impl ConfigMonitor {
             // Get all unique parent directories.
             let mut parents = paths
                 .iter()
+                .chain(&dock)
                 .map(|path| {
                     let mut path = path.clone();
                     path.pop();
@@ -130,11 +140,12 @@ impl ConfigMonitor {
                         // Go back to polling the events.
                         debouncing_deadline = None;
 
-                        if received_events
-                            .drain(..)
-                            .flat_map(|event| event.paths.into_iter())
-                            .any(|path| paths.contains(&path))
-                        {
+                        let changed: Vec<PathBuf> =
+                            received_events.drain(..).flat_map(|event| event.paths).collect();
+                        if dock.as_ref().is_some_and(|dock| changed.contains(dock)) {
+                            let _ = event_proxy.send_event(Event::new(EventType::DockColors, None));
+                        }
+                        if changed.iter().any(|path| paths.contains(path)) {
                             // Always reload the primary configuration file.
                             let event = Event::new(EventType::ConfigReload(paths[0].clone()), None);
                             let _ = event_proxy.send_event(event);

@@ -33,6 +33,7 @@ impl Page {
         match self {
             Self::Appearance => &[
                 Row::FollowSystem,
+                Row::MatchDock,
                 Row::Theme,
                 Row::ThemeActions,
                 Row::ThemeName,
@@ -122,6 +123,7 @@ pub enum Row {
     Ghost,
     HiddenFiles,
     FollowSystem,
+    MatchDock,
     Notify,
     HideSecrets,
     Restore,
@@ -144,6 +146,7 @@ impl Row {
             Self::Ghost => "Grey suggestions",
             Self::HiddenFiles => "Hidden files",
             Self::FollowSystem => "Match the system",
+            Self::MatchDock => "Match the dock",
             Self::Notify => "Tell me when done",
             Self::HideSecrets => "Hide secrets",
             Self::Restore => "After a restart",
@@ -179,6 +182,7 @@ impl Row {
             Self::Ghost => "Right takes them",
             Self::HiddenFiles => "List names starting with a dot",
             Self::FollowSystem => "Light and dark keep their own theme",
+            Self::MatchDock => "Glass in the wallpaper's colour, as hypr-dock",
             Self::Notify => "Long commands out of sight",
             Self::HideSecrets => "Likely ones only; copying works",
             Self::Restore => "What comes back",
@@ -205,7 +209,7 @@ impl Row {
     /// The heading it belongs under.
     pub fn section(self) -> &'static str {
         match self {
-            Self::FollowSystem | Self::Theme => "Theme",
+            Self::FollowSystem | Self::MatchDock | Self::Theme => "Theme",
             Self::ThemeActions | Self::ThemeName | Self::Colors | Self::ThemeImport => {
                 "Your own themes"
             },
@@ -990,7 +994,7 @@ mod tests {
         panel.key(PanelKey::Up, "");
         assert_eq!(panel.page, Page::Shortcuts);
         assert_eq!(panel.key(PanelKey::Right, ""), Effect::None);
-        panel = SettingsPanel { selected: 8, ..Default::default() };
+        panel = SettingsPanel { selected: 9, ..Default::default() };
         assert_eq!(panel.row(), Some(Row::ImagePath));
         assert_eq!(panel.key(PanelKey::Enter, "/a.png"), Effect::None);
         panel.key(PanelKey::Backspace, "");
@@ -1092,7 +1096,7 @@ mod tests {
         assert_eq!(panel.key(PanelKey::Right, ""), Effect::Change(row, 1));
 
         let mut panel = SettingsPanel::on(Page::Appearance);
-        panel.selected = 4;
+        panel.selected = 5;
         panel.key(PanelKey::Right, "");
         panel.key(PanelKey::Text("#fff000".into()), "");
         let typed = Effect::Apply(Row::Colors, 1, "#fff000".into());

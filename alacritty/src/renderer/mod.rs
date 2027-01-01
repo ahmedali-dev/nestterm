@@ -279,7 +279,12 @@ impl Renderer {
             // Remove padding from viewport.
             let (width, height) = (size_info.width() as i32, size_info.height() as i32);
             gl::Viewport(0, size_info.below() as i32, width, height);
-            gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE);
+            gl::BlendFuncSeparate(
+                gl::SRC_ALPHA,
+                gl::ONE_MINUS_SRC_ALPHA,
+                gl::ONE,
+                gl::ONE_MINUS_SRC_ALPHA,
+            );
         }
 
         self.rect_renderer.draw(size_info, metrics, rects);

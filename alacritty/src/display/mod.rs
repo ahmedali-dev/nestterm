@@ -71,6 +71,7 @@ pub mod icons;
 pub mod cards;
 mod menu;
 pub mod bidi;
+pub mod dock;
 pub mod dress;
 pub mod panes;
 pub mod saved;
@@ -699,12 +700,17 @@ impl Display {
         renderer.resize(&size_info);
 
         // Clear screen.
-        let background_color = config.colors.primary.background;
-        renderer.clear(background_color, config.window_opacity());
+        dock::reload();
+        let look = dock::look();
+        let background_color =
+            look.map_or(config.colors.primary.background, |look| look.background);
+        let opacity = look.map_or(config.window_opacity(), |look| look.opacity);
+        renderer.clear(background_color, opacity);
+        window.set_transparent(opacity < 1.);
 
         // Disable shadows for transparent windows on macOS.
         #[cfg(target_os = "macos")]
-        window.set_has_shadow(config.window_opacity() >= 1.0);
+        window.set_has_shadow(opacity >= 1.0);
 
         let is_wayland = matches!(raw_window_handle, RawWindowHandle::Wayland(_));
 
@@ -1066,7 +1072,25 @@ impl Display {
 
     /// How solid panels are; they let a background picture through.
     fn panel_alpha(&self) -> f32 {
-        if self.background.is_some() { 0.8 } else { 1. }
+        if self.background.is_some() {
+            0.8
+        } else if dock::look().is_some() {
+            dock::PANEL
+        } else {
+            1.
+        }
+    }
+
+    /// How solid the window's background is.
+    pub fn opacity(&self, config: &UiConfig) -> f32 {
+        dock::look().map_or_else(|| config.window_opacity(), |look| look.opacity)
+    }
+
+    /// Take the dock's colours as they are now.
+    pub fn match_dock(&mut self, config: &UiConfig) {
+        let id = self.theme.clone();
+        self.use_colors(&id, config);
+        self.window.set_transparent(self.opacity(config) < 1.);
     }
 
     #[inline]

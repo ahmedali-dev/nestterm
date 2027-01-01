@@ -30,6 +30,10 @@ cp ~/.config/alacritty/alacritty.toml ~/.config/nestterm/nestterm.toml
 ## When both say something
 
 - A theme replaces the colours of `nestterm.toml`. "Default" uses those of the file.
+- "Match the dock" (Settings > Appearance, on at first) goes before both where
+  hypr-dock is installed. The background and the accent are then the dock's, which
+  follow the wallpaper. So does the transparency, though the window stays more solid
+  than the dock to keep text readable. Colours of text stay those of the theme.
 - The settings tab never writes to `nestterm.toml`.
 - "Forget typed commands" in the palette empties the typed commands and the saved
   sessions. It leaves saved commands and settings alone.
