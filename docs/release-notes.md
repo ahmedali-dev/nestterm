@@ -15,12 +15,13 @@ The packages are for 64-bit Intel and AMD computers. `SHA256SUMS` has the checks
 
 ## In this version
 
-- Panes, saved commands with fields to fill in, and blocks over ssh.
-- Arabic and Hebrew read from right to left.
-- Settings panel, and screen reader support.
-- Prompts of several lines are shown in full.
-- With hypr-dock, the window follows the dock's wallpaper colours and glass. Turn this
-  off with "Match the dock" on the Appearance page of the settings.
+- A new logo: a bird with a prompt for a beak, in nested panes. Linux also gets
+  simpler icons for small sizes.
+- The command which stays at the top of long output is now the head of its block: as
+  wide, and with its text in line with the output. Long commands are shortened in the
+  middle, so that a file name at the end stays in sight.
+- Settings > Input > **Bottom margin** keeps up to 200 pixels free under the command
+  input.
 
 What each setting does is explained in
 [docs/settings.md](https://github.com/ahmedali-dev/nestterm/blob/improvements/docs/settings.md).
