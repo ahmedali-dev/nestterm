@@ -21,7 +21,7 @@ All six phases are built, on the git branch `improvements`. What is left:
 - **Phase 2:** some drawing functions are still longer than 200 lines, and the key functions have no tests of their own.
 - **Phase 3:** the two optional trials, the shell's own prompt above each block and a proportional interface font, were not done.
 - **Phase 6:** blocks over SSH need bash at the other end and do not work from fish. Screen reader support is for Linux only. The manual pages still carry Alacritty's name.
-- **Speed:** printing takes about 10 to 11% longer than in stock Alacritty, just over the limit of 10%. It was the same after phase 1, so the later phases did not slow it down.
+- **Speed:** printing takes about 10 to 13% longer than in stock Alacritty, just over the limit of 10%. It was the same after phase 1, so the later phases did not slow it down.
 
 ## 2. How this was checked
 
