@@ -105,3 +105,31 @@ jobs:
         run: ${{ matrix.install }}
       - name: Open it
         run: bash scripts/test-package.sh
+
+  # Only for a version tag such as v1.1.0, once every package has installed and opened.
+  release:
+    name: Publish the release
+    needs: [build, test]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag is the program's version
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' alacritty/Cargo.toml | head -n1)"
+          [ "v$version" = "$GITHUB_REF_NAME" ] ||
+            { echo "The tag is $GITHUB_REF_NAME but the program is $version" >&2; exit 1; }
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum -- * > ../SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* SHA256SUMS --verify-tag \
+            --title "NestTerm $GITHUB_REF_NAME" --notes-file docs/release-notes.md
